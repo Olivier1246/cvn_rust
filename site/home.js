@@ -198,11 +198,19 @@ const anchorText = LAUNCH_CONFIG.bitcoinAnchorHeight
   ? `BITCOIN ANCHOR: Height #${Number(LAUNCH_CONFIG.bitcoinAnchorHeight).toLocaleString('en-US')}.`
   : 'BITCOIN ANCHOR: Height not announced yet.';
 
+// The day the page's sentences give for the start: the estimate's day on
+// the reader's own clock, where the page as written gives the day by UTC.
+const startExpected = document.querySelectorAll('.start-expected');
+function sayExpected(text) {
+  startExpected.forEach((element) => { if (element.textContent !== text) element.textContent = text; });
+}
+
 function updateCountdown() {
   if (countdown && countdown.mined) {
     Object.values(countdownElements).forEach((element) => { element.textContent = '00'; });
     countdownStatus.textContent = 'BLOCK MINED';
     countdownDate.textContent = `${anchorText} Bitcoin has mined it: the CVN Testnet starts from that block.`;
+    sayExpected('which Bitcoin has mined');
     return;
   }
   if (!countdown) {
@@ -237,6 +245,8 @@ function updateCountdown() {
   const blocks = `${countdown.toGo.toLocaleString('en-US')} Bitcoin block${countdown.toGo === 1 ? '' : 's'} to go`;
   const source = countdown.live ? 'Bitcoin\'s height read from mempool.space.' : 'Bitcoin\'s height could not be read just now.';
   countdownStatus.textContent = remaining > 0 ? (countdown.live ? 'LIVE ESTIMATE' : 'ESTIMATE') : 'DUE ANY HOUR';
+  const day = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: 'long', day: 'numeric' }).format(countdown.at);
+  sayExpected(remaining > 0 ? `expected on ${day}` : 'expected any hour now');
   countdownDate.textContent = remaining > 0
     ? `${anchorText} ${blocks}: estimated ${formattedDate}, hours either side. ${source}`
     : `${anchorText} ${blocks}. The estimate has run out: the network starts when that block is mined, and a waiting miner starts by itself.`;

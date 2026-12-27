@@ -60,6 +60,11 @@ jobs:
             fi
           done
           exit $bad
+      # A page names its style sheet and script with a marker made from the
+      # file, so a copy kept by Cloudflare or a browser is never an old one
+      # under the new page. A page whose marker is stale is not published.
+      - name: Every page asks for its script and style sheet as they are now
+        run: sh deploy/site_markers.sh --check
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       # From version 4 this action leaves out hidden files and folders unless
       # told otherwise, and site/.well-known/security.txt (where to report a

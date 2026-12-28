@@ -27,8 +27,11 @@ for page in $(find . -name '*.html'); do
     if [ "$check" = 1 ]; then
       echo "$page: asks for $link, and the file as it is now is $want"; bad=1
     else
-      old=$(printf '%s' "$link" | sed 's/[.?]/\\&/g')
+      # In sed's plain patterns a full stop stands for any character and a
+      # question mark for itself.
+      old=$(printf '%s' "$link" | sed 's/[.]/\\&/g')
       sed -i "s|\"$old\"|\"$want\"|" "$page"
+      grep -q "\"$want\"" "$page" || { echo "$page: $link could not be rewritten"; bad=1; continue; }
       echo "$page: $link -> $want"
     fi
   done

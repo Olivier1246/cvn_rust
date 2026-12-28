@@ -134,8 +134,12 @@ window.setInterval(readSeeds, 30000);
 // is counted from.
 // For a network with a set hour, such as a later Mainnet tracker, give
 // targetDate instead and it is counted down to as it is.
+// Since 28 December 2026 the CVN Testnet runs: `startedAt` is the date of
+// Bitcoin block 982,000 itself, and the page counts up from it. Nothing is
+// asked of mempool.space while it is set.
 const LAUNCH_CONFIG = {
   milestone: 'TESTNET',
+  startedAt: '2026-12-28T12:37:56Z',
   targetDate: null,
   bitcoinAnchorHeight: 982000,
   // Bitcoin block 980,902, dated 20 December 2026, 08:19:59 UTC.
@@ -153,9 +157,11 @@ const countdownElements = {
 const countdownStatus = document.getElementById('countdown-status');
 const countdownDate = document.getElementById('countdown-date');
 const milestone = String(LAUNCH_CONFIG.milestone || 'TESTNET').toUpperCase();
-document.getElementById('countdown-title').textContent = `${milestone} LAUNCH COUNTDOWN`;
-document.getElementById('terminal-phase').textContent = milestone;
-document.getElementById('terminal-command-phase').textContent = milestone.toLowerCase();
+const startedAt = LAUNCH_CONFIG.startedAt ? new Date(LAUNCH_CONFIG.startedAt) : null;
+if (!startedAt) {
+  document.getElementById('countdown-title').textContent = `${milestone} LAUNCH COUNTDOWN`;
+  document.getElementById('terminal-phase').textContent = milestone;
+}
 
 // The moment counted down to, whether it is an estimate, and for an
 // estimate the Bitcoin blocks still to come and whether Bitcoin's height
@@ -176,7 +182,7 @@ let countdown = countdownTarget(LAUNCH_CONFIG.bitcoinSeen, false);
 // An answer that is not a block near the heights this page knows is passed
 // over, and the countdown goes on from what it had.
 function readBitcoin() {
-  if (LAUNCH_CONFIG.targetDate || !LAUNCH_CONFIG.bitcoinAnchorHeight) return;
+  if (startedAt || LAUNCH_CONFIG.targetDate || !LAUNCH_CONFIG.bitcoinAnchorHeight) return;
   const stop = new AbortController();
   const timer = window.setTimeout(() => stop.abort(), 8000);
   fetch('https://mempool.space/api/v1/blocks', { signal: stop.signal, cache: 'no-store', referrerPolicy: 'no-referrer', credentials: 'omit' })
@@ -206,6 +212,16 @@ function sayExpected(text) {
 }
 
 function updateCountdown() {
+  // A network that has started: the time it has run, and the page's own
+  // words about its start are left as written.
+  if (startedAt) {
+    const run = Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 1000));
+    countdownElements.days.textContent = String(Math.floor(run / 86400)).padStart(2, '0');
+    countdownElements.hours.textContent = String(Math.floor((run % 86400) / 3600)).padStart(2, '0');
+    countdownElements.minutes.textContent = String(Math.floor((run % 3600) / 60)).padStart(2, '0');
+    countdownElements.seconds.textContent = String(run % 60).padStart(2, '0');
+    return;
+  }
   if (countdown && countdown.mined) {
     Object.values(countdownElements).forEach((element) => { element.textContent = '00'; });
     countdownStatus.textContent = 'BLOCK MINED';

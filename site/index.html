@@ -40,44 +40,44 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <div class="eyebrow">DevNet active · Testnet next · CVN</div>
+          <div class="eyebrow">Testnet live · Mainnet later · CVN</div>
           <h1>A fair start.<br><span class="gradient">Built in the open.</span></h1>
-          <p class="hero-copy"><strong>Covenant Standard</strong> is a proof-of-work blockchain built around open participation and mining on ordinary home computers. Its launch rules are being rehearsed on DevNet. The public CVN Testnet is the next milestone.</p>
+          <p class="hero-copy"><strong>Covenant Standard</strong> is a proof-of-work blockchain built around open participation and mining on ordinary home computers. Its launch rules are being tried in public on the CVN Testnet, which started on 28 December 2026 from Bitcoin block 982,000.</p>
           <div class="hero-buttons">
             <a class="button button-primary" href="https://covenantstandard.online/explorer/">Explore the network <span aria-hidden="true">↗</span></a>
             <a class="button button-secondary" href="https://github.com/kalashnikovski/cvn_rust" target="_blank" rel="noopener">Follow development <span aria-hidden="true">↗</span></a>
           </div>
-          <div class="status-line"><span class="status-dot" aria-hidden="true"></span><span><strong>Currently in DevNet.</strong> The public Testnet starts from Bitcoin block 982,000, <span class="start-expected">expected on 28 December 2026</span>. Test-network coins have no value and carry over to nothing.</span></div>
+          <div class="status-line"><span class="status-dot" aria-hidden="true"></span><span><strong>The public CVN Testnet is live.</strong> It started on 28 December 2026 from Bitcoin block 982,000, and everyone began from zero. Test-network coins have no value and carry over to nothing.</span></div>
         </div>
-        <div class="terminal-stage" aria-label="Covenant Standard terminal and Testnet countdown">
+        <div class="terminal-stage" aria-label="Covenant Standard terminal and the time since the Testnet started">
           <div class="terminal-window">
             <div class="terminal-topbar">
               <div class="terminal-lights" aria-hidden="true"><span class="terminal-light"></span><span class="terminal-light"></span><span class="terminal-light"></span></div>
               <span class="terminal-window-title">covenant-standard — terminal</span>
-              <span class="terminal-top-status">● DEVNET</span>
+              <span class="terminal-top-status">● TESTNET</span>
             </div>
             <div class="terminal-body">
-              <div class="terminal-command"><span class="terminal-prompt">cvn@devnet:~$</span> network status --verbose</div>
+              <div class="terminal-command"><span class="terminal-prompt">cvn@testnet:~$</span> network status --verbose</div>
               <div class="terminal-output">
-                <div>NETWORK <span>..............</span> <span class="value live">DEVNET / ACTIVE</span></div>
+                <div>NETWORK <span>..............</span> <span class="value live">TESTNET / ACTIVE</span></div>
                 <div>CONSENSUS <span>............</span> <span class="value">PROOF OF WORK</span></div>
                 <div>MINING <span>..............</span> <span class="value">RANDOMX · CPU</span></div>
-                <div>NEXT MILESTONE <span>......</span> <span class="value live" id="terminal-phase">TESTNET</span></div>
+                <div>NEXT MILESTONE <span>......</span> <span class="value" id="terminal-phase">MAINNET · NO DATE</span></div>
               </div>
-              <div class="terminal-command"><span class="terminal-prompt">cvn@devnet:~$</span> launch countdown --phase <span id="terminal-command-phase">testnet</span></div>
+              <div class="terminal-command"><span class="terminal-prompt">cvn@testnet:~$</span> network uptime --since-start</div>
               <div class="terminal-divider"></div>
               <div class="terminal-countdown-heading">
-                <strong id="countdown-title">TESTNET START TRACKER</strong>
-                <span class="terminal-schedule" id="countdown-status">ANCHOR PUBLISHED</span>
+                <strong id="countdown-title">TESTNET RUNNING FOR</strong>
+                <span class="terminal-schedule" id="countdown-status">LIVE</span>
               </div>
-              <div class="countdown-grid" aria-live="polite" aria-label="Time remaining until Testnet launch">
-                <div class="countdown-unit"><strong id="countdown-days">TBA</strong><small>Days</small></div>
-                <div class="countdown-unit"><strong id="countdown-hours">TBA</strong><small>Hours</small></div>
-                <div class="countdown-unit"><strong id="countdown-minutes">TBA</strong><small>Minutes</small></div>
-                <div class="countdown-unit"><strong id="countdown-seconds">TBA</strong><small>Seconds</small></div>
+              <div class="countdown-grid" aria-label="Time since the Testnet started">
+                <div class="countdown-unit"><strong id="countdown-days">--</strong><small>Days</small></div>
+                <div class="countdown-unit"><strong id="countdown-hours">--</strong><small>Hours</small></div>
+                <div class="countdown-unit"><strong id="countdown-minutes">--</strong><small>Minutes</small></div>
+                <div class="countdown-unit"><strong id="countdown-seconds">--</strong><small>Seconds</small></div>
               </div>
-              <p class="terminal-date" id="countdown-date"><strong>BITCOIN ANCHOR:</strong> Height #982,000.</p>
-              <div class="terminal-footer"><span>STATUS: DEVNET OPERATIONAL</span><span>CVN_CORE <i class="terminal-cursor" aria-hidden="true"></i></span></div>
+              <p class="terminal-date" id="countdown-date"><strong>BITCOIN ANCHOR:</strong> Height #982,000, dated 28 December 2026, 12:37:56 UTC. The first CVN block is dated 43 seconds later.</p>
+              <div class="terminal-footer"><span>STATUS: TESTNET OPERATIONAL</span><span>CVN_CORE <i class="terminal-cursor" aria-hidden="true"></i></span></div>
             </div>
           </div>
         </div>
@@ -106,14 +106,14 @@
     <section class="network-section" id="network">
       <div class="container">
         <div class="section-head">
-          <div><div class="section-kicker">Network pulse</div><h2>See the DevNet for yourself.</h2></div>
-          <p class="section-intro">A live view of the development network. Your browser asks each of the project's seed nodes for its newest block, every 30 seconds.</p>
+          <div><div class="section-kicker">Network pulse</div><h2>See the Testnet for yourself.</h2></div>
+          <p class="section-intro">A live view of the CVN Testnet. Your browser asks each of the project's seed nodes for its newest block, every 30 seconds.</p>
         </div>
         <div class="pulse-shell">
           <div class="pulse-header">
             <div class="pulse-heading">
               <span class="pulse-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.2-6 4.6 12 2.2-6H21"/><path d="M4 4h16v16H4z" opacity=".25"/></svg></span>
-              <div><strong>CVN // DEVNET MONITOR</strong><small>Seed consensus · browser readout</small></div>
+              <div><strong>CVN // TESTNET MONITOR</strong><small>Seed consensus · browser readout</small></div>
             </div>
             <span class="pulse-live" id="pulse-status"><i></i> ASKING THE SEEDS</span>
           </div>
@@ -143,7 +143,7 @@
             </aside>
           </div>
         </div>
-        <noscript><p class="noscript-note">Turn JavaScript on to read the DevNet seed data. You can still <a href="https://covenantstandard.online/explorer/">open the full Explorer</a>.</p></noscript>
+        <noscript><p class="noscript-note">Turn JavaScript on to read the Testnet seed data. You can still <a href="https://covenantstandard.online/explorer/">open the full Explorer</a>.</p></noscript>
       </div>
     </section>
 
@@ -182,19 +182,19 @@
           <p class="section-intro">The project publishes what is built, what has been observed on a live network and what remains unproven. No launch date is implied by this roadmap.</p>
         </div>
         <div class="roadmap-grid">
-          <article class="roadmap-card roadmap-current">
-            <div class="roadmap-top"><span class="roadmap-number">01</span><span class="roadmap-state state-live"><i></i> ACTIVE</span></div>
+          <article class="roadmap-card">
+            <div class="roadmap-top"><span class="roadmap-number">01</span><span class="roadmap-state state-later">DONE</span></div>
             <div class="roadmap-symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6M7 17h4"/></svg></div>
             <h3>Development network</h3>
-            <p>The launch rules are being rehearsed on DevNet. The current chain was started afresh on 11 December 2026 under release candidate 16.</p>
-            <div class="roadmap-meta"><span>NOW</span><strong>DevNet active</strong></div>
+            <p>The launch rules were rehearsed on DevNet, a network of the project's own machines and a few testers, until the CVN Testnet started. Its coins stayed behind.</p>
+            <div class="roadmap-meta"><span>BEFORE</span><strong>Rehearsal</strong></div>
           </article>
-          <article class="roadmap-card roadmap-next">
-            <div class="roadmap-top"><span class="roadmap-number">02</span><span class="roadmap-state state-pending">SCHEDULED</span></div>
+          <article class="roadmap-card roadmap-current">
+            <div class="roadmap-top"><span class="roadmap-number">02</span><span class="roadmap-state state-live"><i></i> ACTIVE</span></div>
             <div class="roadmap-symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="3"/></svg></div>
             <h3>Public CVN Testnet</h3>
-            <p>The public test network starts from Bitcoin block 982,000, <span class="start-expected">expected on 28 December 2026</span>. Everyone begins from zero at that block.</p>
-            <div class="roadmap-meta"><span>NEXT MILESTONE</span><strong>Bitcoin block 982,000</strong></div>
+            <p>The public test network started on 28 December 2026 from Bitcoin block 982,000. Everyone began from zero at that block, the project included.</p>
+            <div class="roadmap-meta"><span>NOW</span><strong>Testnet live</strong></div>
           </article>
           <article class="roadmap-card">
             <div class="roadmap-top"><span class="roadmap-number">03</span><span class="roadmap-state state-pending">ONGOING</span></div>
@@ -211,7 +211,7 @@
             <div class="roadmap-meta"><span>FUTURE MILESTONE</span><strong>No date announced</strong></div>
           </article>
         </div>
-        <div class="roadmap-note"><span class="roadmap-note-icon">i</span><p><strong>Why no calendar date yet?</strong> The CVN Testnet start is tied to a future Bitcoin block height. The project says that height will be announced ahead of time; until then, a dated countdown would be guesswork.</p><a href="https://github.com/kalashnikovski/cvn_rust/blob/main/ROADMAP.md" target="_blank" rel="noopener">Read the detailed roadmap ↗</a></div>
+        <div class="roadmap-note"><span class="roadmap-note-icon">i</span><p><strong>Why no calendar date for the main network?</strong> Its start will be tied to a future Bitcoin block height, as the CVN Testnet's was. That height will be announced ahead of time in a tagged release; until then, a date would be guesswork.</p><a href="https://github.com/kalashnikovski/cvn_rust/blob/main/ROADMAP.md" target="_blank" rel="noopener">Read the detailed roadmap ↗</a></div>
       </div>
     </section>
 
@@ -351,6 +351,6 @@
     </div>
   </footer>
 
-  <script src="home.js?v=60dea15df3ef"></script>
+  <script src="home.js?v=a7cda157e761"></script>
 </body>
 </html>

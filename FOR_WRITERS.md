@@ -4,7 +4,7 @@ This page is for anyone making a guide, an article or a video about Covenant Sta
 
 Nobody has to ask before writing about the project, and the project asks to see nothing before you publish.
 
-**Status. Please say this plainly in whatever you make.** CVN has not launched. Its rules run today on a development network. Since 11 December 2026 that network is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), a second program made to do what the first, written in Go, does, and which has taken its place; a node of the Go program cannot join it, and the Go program's repository is archived. A public test, the CVN Testnet, comes next: it starts from Bitcoin block 982,000, expected on 28 December 2026. Its coins will have no value and carry over to nothing. The main network starts later, from zero for everyone. Until then nobody can mine a CVN coin that is worth anything, and there is no price.
+**Status. Please say this plainly in whatever you make.** CVN has not launched. Its rules run today on the CVN Testnet, a public test that started on 28 December 2026 from Bitcoin block 982,000. It is run by the Rust writing of CVN (https://github.com/kalashnikovski/cvn_rust), a second program made to do what the first, written in Go, does, and which has taken its place; a node of the Go program cannot join it, and the Go program's repository is archived. The CVN Testnet's coins have no value and carry over to nothing. The main network starts later, from zero for everyone. Until then nobody can mine a CVN coin that is worth anything, and there is no price.
 
 ## 1. In one paragraph
 
@@ -35,7 +35,7 @@ Every rule is in the [design paper](WHITEPAPER.md), stated plainly. What is buil
 
 ## 3. How to start mining, in three steps
 
-These are the steps on Windows for a public network. They will work as written once the CVN Testnet has started. Before that, a double-click waits for a network that has not begun.
+These are the steps on Windows for a public network. The CVN Testnet started on 28 December 2026, and they work as written on it.
 
 1. **Download.** From https://github.com/kalashnikovski/cvn_rust/releases take a Windows package from the newest release. There are two: `cvn_rust_windows.zip` holds the fast miner, mines faster and can mine at a pool, and antivirus programs object to it, so its folder is excluded from Windows Defender before it is unpacked ([Installation_Guide.md](Installation_Guide.md) gives the steps); `cvn_rust_windows_no_fast_miner.zip` holds nothing an antivirus program objects to, and mines a little slower. Unpack it. Nothing is installed anywhere else on the computer.
 2. **Start.** In the unpacked folder, double-click `LaunchMiner.bat`. The first time, it offers to create a wallet.
@@ -73,7 +73,7 @@ What to keep in mind when you say a figure:
 
 ## 5. A three-minute script
 
-Change it as you like. It says only what is true once the CVN Testnet runs.
+Change it as you like. It says only what is true now that the CVN Testnet runs.
 
 > This is Covenant Standard, CVN. It is a coin you mine with an ordinary computer's processor. No graphics card is needed, and nobody was given coins before the start.
 >

@@ -4,7 +4,7 @@
 
 November 2026. This paper describes the rules Covenant Standard is intended to launch with.
 
-**Status.** These rules are built and run on a development network. They have been reviewed in several rounds by AI models, whose findings and what was done about each are recorded: for the Go program in the `audit` folder of its repository (`cvn_node`), and for this Rust program in `PORTING.md` and `PARITY.md`. They have not been audited by an independent firm or person, and have not yet run as a public network. The first test network (`testnet-1`) used an earlier, simpler rule set; it has been retired and this software no longer follows it. Nothing here is an offer or a promise of value. [ROADMAP.md](ROADMAP.md) records what is finished and what is not.
+**Status.** These rules are built, and since 28 December 2026 they run on the CVN Testnet, a public test network that started from Bitcoin block 982,000 and whose coins have no value. Before that they ran on a development network. They have been reviewed in several rounds by AI models, whose findings and what was done about each are recorded: for the Go program in the `audit` folder of its repository (`cvn_node`), and for this Rust program in `PORTING.md` and `PARITY.md`. They have not been audited by an independent firm or person, and the main network has not started. The first test network (`testnet-1`) used an earlier, simpler rule set; it has been retired and this software no longer follows it. Nothing here is an offer or a promise of value. [ROADMAP.md](ROADMAP.md) records what is finished and what is not.
 
 ---
 

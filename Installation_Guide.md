@@ -8,7 +8,7 @@ Coins on a test network have no value and carry over to nothing.
 
 ## The quick way, on Windows (recommended)
 
-This joins the CVN Testnet and mines on it, with nothing built and nothing typed. The CVN Testnet starts when Bitcoin block 982,000 is mined, expected on 28 December 2026: started before then, the miner waits for that block and starts by itself.
+This joins the CVN Testnet and mines on it, with nothing built and nothing typed. The CVN Testnet has run since 28 December 2026, when Bitcoin block 982,000 was mined.
 
 **First choose a package.** There are two for Windows since release candidate 25:
 
@@ -71,7 +71,7 @@ If you were asked and chose **Allow on device** only after one of these, close t
 
 ## The quick way, on Linux
 
-This joins the CVN Testnet and mines on it with the fast miner, from a release package, with nothing built. The CVN Testnet starts when Bitcoin block 982,000 is mined, expected on 28 December 2026: started before then, the node waits for that block and starts by itself. It is for a machine with an Intel or AMD processor (x86-64). The package for ARM, `cvn_rust_linux_arm64.tar.gz`, holds no fast miner: there the built-in miner runs, about ten times slower, and steps 2 and 3 fall away.
+This joins the CVN Testnet and mines on it with the fast miner, from a release package, with nothing built. The CVN Testnet has run since 28 December 2026, when Bitcoin block 982,000 was mined. It is for a machine with an Intel or AMD processor (x86-64). The package for ARM, `cvn_rust_linux_arm64.tar.gz`, holds no fast miner: there the built-in miner runs, about ten times slower, and steps 2 and 3 fall away.
 
 1. **Download the package and check it**, so that you know it is the file the project published. The address below is release candidate 25's; for a newer release, put its tag in place of `v5.0.0-rc25`.
 
@@ -288,7 +288,7 @@ The node keeps its files in the folder the launcher is in ("Where the program ke
 
 The program refuses a network name it does not know, and it refuses a command that names two different networks. There is no network called `mainnet` or `testnet`. Each network keeps its own chain file and uses its own ports, and each has its own wallet file, so give `--network` every time, including when you make a wallet.
 
-**The CVN Testnet starts from Bitcoin block 982,000**, named in release candidate 24 on 20 December 2026. Bitcoin's blocks come about ten minutes apart and not to the minute, so the hour cannot be known beforehand: on the day the height was named, that block was expected on 28 December 2026, most likely between 00:00 and 05:00 UTC, and some hours either side would be no surprise. A node started on the CVN Testnet before that block is mined says so, waits, and starts by itself when the block is known; it follows Bitcoin's own headers to that height and takes nobody's word for which block stands there. A node of release candidate 23 or earlier stops with "the cvn_testnet network has not been scheduled yet": it needs this release. The development network's ports are 28080, 28081 and 28083 and the CVN Testnet's 18080, 18081 and 18083, so the two do not meet.
+**The CVN Testnet started from Bitcoin block 982,000**, named in release candidate 24 on 20 December 2026. Bitcoin's blocks come about ten minutes apart and not to the minute, so the hour could not be known beforehand: on the day the height was named, that block was expected on 28 December 2026, most likely between 00:00 and 05:00 UTC, and it came that day at 12:37:56 UTC by its own date. A node started on the CVN Testnet before that block was mined said so, waited, and started by itself when the block was known; a node started now follows Bitcoin's own headers to that height, takes nobody's word for which block stands there, and then joins the chain. A node of release candidate 23 or earlier stops with "the cvn_testnet network has not been scheduled yet": it needs this release. The development network's ports are 28080, 28081 and 28083 and the CVN Testnet's 18080, 18081 and 18083, so the two do not meet.
 
 ### Joining the development network
 
@@ -443,7 +443,7 @@ It takes the same `--network` and `--seeds` as the node, and reads `miner_config
 
 ### A shared address: three keys, any two sign
 
-**On the CVN Testnet from its first block, and not on the development network.** A network has the rule only from a block height it names. The CVN Testnet names its first block (decided 14 December 2026), so it will have shared addresses for as long as it runs; it starts from Bitcoin block 982,000. The development network has them from block 4,000 (decided 16 December 2026, so that the rule is tried there before the CVN Testnet): the wallets show shared addresses and `cvn_sign` builds such a transfer, and a node puts one in no block below 4,000. Every machine on the development network needs release candidate 18 or later before block 4,000: an earlier release refuses the first block that holds such a transfer. The rule is first in release candidate 18. It was tried on 14 December 2026 on a private development network that named a height: an address was made and paid, and transfers from it were begun, signed by a second key, sent and mined, with `cvn_sign` and with the text wallet. The wallet in a window was not part of that trial, and no public network has run it.
+**On the CVN Testnet from its first block, and not on the development network.** A network has the rule only from a block height it names. The CVN Testnet names its first block (decided 14 December 2026), so it will have shared addresses for as long as it runs; it started from Bitcoin block 982,000 on 28 December 2026. The development network has them from block 4,000 (decided 16 December 2026, so that the rule is tried there before the CVN Testnet): the wallets show shared addresses and `cvn_sign` builds such a transfer, and a node puts one in no block below 4,000. Every machine on the development network needs release candidate 18 or later before block 4,000: an earlier release refuses the first block that holds such a transfer. The rule is first in release candidate 18. It was tried on 14 December 2026 on a private development network that named a height: an address was made and paid, and transfers from it were begun, signed by a second key, sent and mined, with `cvn_sign` and with the text wallet. The wallet in a window was not part of that trial, and no public network has run it.
 
 A shared address belongs to three keys. Any two of them together can spend its coins. No one of them can alone, so one stolen key takes nothing; and losing one key loses nothing, because the other two still spend. It is for coins that should not hang on one key: a church's or a family's funds held by three people, or your own savings with one key at home, one elsewhere and one with someone you trust.
 

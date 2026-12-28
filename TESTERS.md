@@ -4,7 +4,7 @@ Thank you for helping. This page is for someone who wants to mine on Covenant St
 
 **The coins are worth nothing, and always will be.** The CVN Testnet is a test. Its coins carry over to nothing, are never sold, and the network may be begun afresh. Nothing here is an investment.
 
-**What is being tested.** Until now the program has run on the development network: on the project's own machines, and since 16 December 2026 with two testers from outside mining at the project's pool beside them. On the CVN Testnet these are tried for the first time:
+**What is being tested.** Until the CVN Testnet started, on 28 December 2026, the program ran on the development network: on the project's own machines, and since 16 December 2026 with two testers from outside mining at the project's pool beside them. On the CVN Testnet these are tried for the first time:
 
 1. a network of this program begun by many machines at once, each waiting for the same Bitcoin block;
 2. a block's reward divided among more than two miners, paid to each in the block itself;
@@ -13,7 +13,7 @@ Thank you for helping. This page is for someone who wants to mine on Covenant St
 
 ## The CVN Testnet starts on 28 December 2026
 
-It starts from **Bitcoin block 982,000**. Nobody can know that block beforehand, so nobody can mine before anyone else. Bitcoin's blocks come about ten minutes apart and not to the minute: on 20 December 2026, when the height was named, the block was expected on 28 December, most likely between 00:00 and 05:00 UTC, and some hours either side would be no surprise.
+It started from **Bitcoin block 982,000** on 28 December 2026: that block is dated 12:37:56 UTC, and the CVN Testnet's first block 43 seconds later. Nobody could know that block beforehand, so nobody could mine before anyone else. Bitcoin's blocks come about ten minutes apart and not to the minute: on 20 December 2026, when the height was named, the block was expected on 28 December, most likely between 00:00 and 05:00 UTC, and some hours either side would be no surprise.
 
 - **To be there at the start**, start the program at any time before (sections 1 and 2). It says it is waiting for Bitcoin block 982,000, and starts by itself when that block is mined. It needs release candidate 24 or later: an earlier release says the network has not been scheduled.
 - **The project's pool moves to the CVN Testnet at the start**, at the address 173.199.93.189. It takes no miners before the block is mined (section 3).

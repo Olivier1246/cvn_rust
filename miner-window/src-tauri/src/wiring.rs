@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cvn_core::hash::sha256_hex;
+use cvn_node::start::chosen::fast_miner_file_name;
 use serde_json::{Map, Value, json};
 use tauri::WebviewWindowBuilder;
 use tauri::ipc::{CallbackFn, InvokeBody};
@@ -17,7 +18,7 @@ use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop
 use tauri::webview::InvokeRequest;
 
 use crate::figures::{Ask, Ports, figures};
-use crate::runner::{Runner, program_name};
+use crate::runner::{Asked, Runner, program_name};
 use crate::{Machine, ONE_RUNS_HERE, SETTINGS_FILE, saved, wired};
 
 const ADDRESS: &str = "CVN_9444629fa0d3dcbb27dbbcbbebfd91f626984ca86cd1fbf0";
@@ -150,6 +151,15 @@ fn the_balance_shown_is_of_the_address_mined_to_or_else_the_one_in_the_field() {
     );
 }
 
+/// What is asked for to mine alone, with nothing else chosen.
+fn alone(address: &str, threads: u32) -> Asked {
+    Asked {
+        address: address.to_string(),
+        threads,
+        ..Asked::default()
+    }
+}
+
 fn machine_in(folder: &std::path::Path, node: Arc<StandIn>) -> Arc<Machine> {
     Arc::new(Machine {
         runner: Runner::default(),
@@ -162,27 +172,45 @@ fn machine_in(folder: &std::path::Path, node: Arc<StandIn>) -> Arc<Machine> {
         started_in: folder.to_path_buf(),
         cores: 8,
         asking: AtomicBool::new(false),
+        at_pool: Default::default(),
     })
 }
 
 #[test]
 fn the_window_keeps_its_own_settings_and_reads_the_miners_address_once() {
     let folder = tempfile::tempdir().unwrap();
-    assert_eq!(saved(folder.path()), (String::new(), 0));
+    assert_eq!(saved(folder.path()), Asked::default());
     // The address a person already mines to from this folder is offered.
     std::fs::write(
         folder.path().join("miner_config.json"),
         format!("{{\"miner_address\": \"{OTHER}\"}}"),
     )
     .unwrap();
-    assert_eq!(saved(folder.path()), (OTHER.to_string(), 0));
+    assert_eq!(saved(folder.path()), alone(OTHER, 0));
     // The window's own settings come first once there are any.
     std::fs::write(
         folder.path().join(SETTINGS_FILE),
         format!("{{\"address\": \"{ADDRESS}\", \"threads\": 6}}"),
     )
     .unwrap();
-    assert_eq!(saved(folder.path()), (ADDRESS.to_string(), 6));
+    assert_eq!(saved(folder.path()), alone(ADDRESS, 6));
+    // And the pool, the miner and the fast miner's place last used.
+    std::fs::write(
+        folder.path().join(SETTINGS_FILE),
+        format!(
+            "{{\"address\": \"{ADDRESS}\", \"threads\": 2, \"pool\": \"pool.example\", \"miner\": \"xmrig\", \"fast_miner_path\": \"/opt/xmrig\"}}"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        saved(folder.path()),
+        Asked {
+            pool: "pool.example".to_string(),
+            miner: "xmrig".to_string(),
+            fast_miner_path: "/opt/xmrig".to_string(),
+            ..alone(ADDRESS, 2)
+        }
+    );
     // The miner's file is as it was: the window never writes it.
     assert_eq!(
         std::fs::read_to_string(folder.path().join("miner_config.json")).unwrap(),
@@ -195,20 +223,23 @@ fn nothing_is_started_without_the_miner_or_beside_one_that_runs_here() {
     let folder = tempfile::tempdir().unwrap();
     // No miner beside the window.
     let machine = machine_in(folder.path(), StandIn::with(&[]));
-    let missing = machine.start(ADDRESS, 0).unwrap_err();
+    let missing = machine.start(&alone(ADDRESS, 0)).unwrap_err();
     assert!(
         missing.contains(program_name()) && missing.contains("was not found"),
         "{missing}"
     );
     // The address is looked at before the miner is looked for.
-    let refused = machine.start("CVN_nothing", 0).unwrap_err();
+    let refused = machine.start(&alone("CVN_nothing", 0)).unwrap_err();
     assert!(refused.contains("is not a CVN address"), "{refused}");
 
     // A miner beside the window, and one already answering here that this
     // window did not start: nothing is started, and nothing is kept.
     std::fs::write(folder.path().join(program_name()), b"").unwrap();
     let machine = machine_in(folder.path(), StandIn::with(&[STATUS]));
-    assert_eq!(machine.start(ADDRESS, 0).unwrap_err(), ONE_RUNS_HERE);
+    assert_eq!(
+        machine.start(&alone(ADDRESS, 0)).unwrap_err(),
+        ONE_RUNS_HERE
+    );
     assert!(!machine.runner.running());
     assert!(!folder.path().join(SETTINGS_FILE).exists());
 
@@ -216,14 +247,59 @@ fn nothing_is_started_without_the_miner_or_beside_one_that_runs_here() {
     let mut odd = Arc::try_unwrap(machine_in(folder.path(), StandIn::with(&[])))
         .unwrap_or_else(|_| panic!("held once"));
     odd.problem = Some("This window was started for a network it does not know".to_string());
-    assert!(odd.start(ADDRESS, 0).unwrap_err().contains("does not know"));
+    assert!(
+        odd.start(&alone(ADDRESS, 0))
+            .unwrap_err()
+            .contains("does not know")
+    );
+}
+
+/// The pool the screen is told this window's miner mines at.
+fn now_pool(machine: &Machine) -> String {
+    machine.now("", 0)["pool"]
+        .as_str()
+        .unwrap_or("?")
+        .to_string()
+}
+
+#[test]
+fn the_fast_miner_is_looked_for_where_the_miner_looks_and_a_place_given_must_be_a_file() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join(program_name()), b"").unwrap();
+    let machine = machine_in(folder.path(), StandIn::with(&[]));
+    assert_eq!(machine.settings()["fast_miner_found"], false);
+    // No miner of this window runs, so it mines at no pool.
+    assert_eq!(now_pool(&machine), "");
+
+    // A place that is a whole path and no file starts nothing.
+    let nowhere = folder.path().join("nowhere").join("xmrig.exe");
+    let refused = machine
+        .start(&Asked {
+            miner: "xmrig".to_string(),
+            fast_miner_path: nowhere.to_string_lossy().into_owned(),
+            ..alone(ADDRESS, 0)
+        })
+        .unwrap_err();
+    assert!(refused.contains("There is no file at"), "{refused}");
+    assert!(!machine.runner.running());
+    assert!(!folder.path().join(SETTINGS_FILE).exists());
+
+    // Unpacked into `xmrig-cvn` beside the miner, it is found.
+    let unpacked = folder.path().join("xmrig-cvn");
+    std::fs::create_dir(&unpacked).unwrap();
+    std::fs::write(unpacked.join(fast_miner_file_name()), b"").unwrap();
+    assert_eq!(machine.settings()["fast_miner_found"], true);
 }
 
 /// The four calls, as the screen makes them: the name in `calls.js`, the
 /// command in `main.rs`, and the names handed over.
 const CALLS: [(&str, &str, &[&str]); 4] = [
     ("WindowSettings", "window_settings", &[]),
-    ("StartMiner", "start_miner", &["address", "threads"]),
+    (
+        "StartMiner",
+        "start_miner",
+        &["address", "threads", "pool", "miner", "fastMinerPath"],
+    ),
     ("StopMiner", "stop_miner", &[]),
     ("MinerNow", "miner_now", &["address", "after"]),
 ];
@@ -298,6 +374,9 @@ fn the_four_commands_answer_through_the_window() {
     assert_eq!(settings["cores"], 8);
     assert_eq!(settings["miner_found"], false);
     assert_eq!(settings["address"], "");
+    assert_eq!(settings["pool"], "");
+    assert_eq!(settings["miner"], "");
+    assert_eq!(settings["fast_miner_found"], false);
 
     let now = text(call("miner_now", json!({ "address": "", "after": 0 })).expect("now"));
     assert_eq!(now["running"], false);
@@ -310,7 +389,7 @@ fn the_four_commands_answer_through_the_window() {
     // A refusal comes back as the command's fault, in the window's words.
     let refused = call(
         "start_miner",
-        json!({ "address": "CVN_nothing", "threads": 0 }),
+        json!({ "address": "CVN_nothing", "threads": 0, "pool": "", "miner": "", "fastMinerPath": "" }),
     )
     .expect_err("refused");
     assert!(

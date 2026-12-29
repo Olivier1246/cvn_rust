@@ -1,6 +1,6 @@
 <script>
-	// The miner's window: an address, a button, how the mining goes, and
-	// what the miner says. Everything shown comes from the program
+	// The miner's window: an address, where to mine and with which miner,
+	// a button, how the mining goes, and what the miner says. Everything shown comes from the program
 	// (`calls.js`), which reads it from the miner; nothing is worked out
 	// here but how a figure is written.
 	import { onMount } from 'svelte';
@@ -9,6 +9,12 @@
 	let settings = $state(null);
 	let address = $state('');
 	let threads = $state(0);
+	// 'alone' or 'pool'; the pool's address; '' (the miner chooses),
+	// 'builtin' or 'xmrig'; and the fast miner's place, if one is given.
+	let where = $state('alone');
+	let pool = $state('');
+	let miner = $state('');
+	let fastMinerPath = $state('');
 	let now = $state(null);
 	let lines = $state([]);
 	let refusal = $state('');
@@ -34,6 +40,7 @@
 	// One sentence for where things stand, and whether it is good news.
 	let standing = $derived.by(() => {
 		if (!now) return { words: 'Asking…', kind: 'quiet' };
+		if (now.running && now.pool) return { words: `Mining at the pool ${now.pool}`, kind: 'good' };
 		if (!now.node && now.running) return { words: 'Starting: the miner is not answering yet', kind: 'wait' };
 		if (!now.node) return { words: 'Not running', kind: 'quiet' };
 		const whose = now.running ? '' : ' (started outside this window)';
@@ -43,6 +50,11 @@
 	});
 	// A miner this window did not start can be watched and not stopped here.
 	let outside = $derived(Boolean(now && now.node && !now.running));
+	// While a miner runs, of this window or not, nothing is chosen anew.
+	let fixed = $derived(Boolean(now && (now.running || now.node)));
+	let atPool = $derived(where === 'pool');
+	// Only the fast miner mines at a pool.
+	let minerAsked = $derived(atPool && miner === 'builtin' ? '' : miner);
 	let canStart = $derived(Boolean(settings && !settings.problem && now && !now.running && !now.node && !busy));
 
 	async function ask() {
@@ -64,7 +76,7 @@
 		refusal = '';
 		busy = true;
 		try {
-			await StartMiner(address, Number(threads));
+			await StartMiner(address, Number(threads), atPool ? pool : '', minerAsked, fastMinerPath);
 		} catch (why) {
 			refusal = String(why);
 		}
@@ -99,6 +111,10 @@
 			settings = JSON.parse(text);
 			address = settings.address;
 			threads = settings.threads;
+			pool = settings.pool;
+			where = settings.pool ? 'pool' : 'alone';
+			miner = settings.miner;
+			fastMinerPath = settings.fast_miner_path;
 		});
 		ask();
 		const again = setInterval(ask, 1500);
@@ -110,7 +126,9 @@
 	<header>
 		<div>
 			<h1>Covenant Standard <span>(CVN)</span> Miner</h1>
-			<p class="quiet">Mining alone: this machine runs its own node and keeps every block it finds.</p>
+			<p class="quiet">{atPool
+				? 'Mining at a pool: this machine works for the pool and is paid its part of every block the pool finds.'
+				: 'Mining alone: this machine runs its own node and keeps every block it finds.'}</p>
 		</div>
 		{#if settings}<span class="pill">{settings.network}</span>{/if}
 	</header>
@@ -124,11 +142,48 @@
 	<section class="card">
 		<label for="address">The CVN address to mine to</label>
 		<input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="CVN_…"
-			bind:value={address} disabled={Boolean(now && (now.running || now.node))} />
-		<p class="quiet">Every block this machine finds pays this address. Use one whose private key you have written down: the wallet makes one. This window never asks for a key.</p>
+			bind:value={address} disabled={fixed} />
+		<p class="quiet">{atPool
+			? 'The pool sends what it owes this machine to this address.'
+			: 'Every block this machine finds pays this address.'} Use one whose private key you have written down: the wallet makes one. This window never asks for a key.</p>
+
+		<fieldset disabled={fixed}>
+			<legend>Where to mine</legend>
+			<label class="choice"><input type="radio" name="where" value="alone" bind:group={where} /> Alone</label>
+			<label class="choice"><input type="radio" name="where" value="pool" bind:group={where} /> At a pool</label>
+		</fieldset>
+		{#if atPool}
+			<label for="pool" class="spaced">The pool's address</label>
+			<input id="pool" type="text" spellcheck="false" autocomplete="off" placeholder="pool.example"
+				bind:value={pool} disabled={fixed} />
+			<p class="quiet">The name or the number of the pool's machine, as the pool gives it. At a pool this machine runs no node and keeps no copy of the chain.</p>
+		{/if}
+
+		<div class="row">
+			<label for="miner">Miner</label>
+			<select id="miner" bind:value={miner} disabled={fixed}>
+				<option value="">{atPool ? 'Fast (the CVN edition of XMRig)' : 'As the miner chooses'}</option>
+				{#if !atPool}
+					<option value="builtin">Built-in</option>
+					<option value="xmrig">Fast (the CVN edition of XMRig)</option>
+				{/if}
+			</select>
+			{#if settings}
+				<span class="quiet">{settings.fast_miner_found
+					? 'The fast miner was found in the folder xmrig-cvn.'
+					: 'No fast miner was found in a folder xmrig-cvn beside the miner.'}</span>
+			{/if}
+		</div>
+		{#if atPool || miner !== 'builtin'}
+			<label for="fast" class="spaced">The fast miner's file, if it is somewhere else</label>
+			<input id="fast" type="text" spellcheck="false" autocomplete="off"
+				placeholder="Empty: looked for in the folder xmrig-cvn"
+				bind:value={fastMinerPath} disabled={fixed} />
+		{/if}
+
 		<div class="row">
 			<label for="threads">Threads</label>
-			<select id="threads" bind:value={threads} disabled={Boolean(now && (now.running || now.node))}>
+			<select id="threads" bind:value={threads} disabled={fixed}>
 				<option value={0}>As the miner chooses</option>
 				{#if settings}
 					{#each Array(settings.cores) as _, index}
@@ -163,7 +218,7 @@
 		<div class="tile">
 			<small>Balance</small>
 			<strong>{now && now.node && now.balance !== null && now.balance !== undefined ? `${now.balance} CVN` : '—'}</strong>
-			<span class="quiet">As this machine's node counts it</span>
+			<span class="quiet">{now && now.running && now.pool ? 'The pool keeps the account: the lines below say what it owes' : "As this machine's node counts it"}</span>
 		</div>
 		<div class="tile">
 			<small>Block height</small>
@@ -218,6 +273,11 @@
 	input:disabled, select:disabled { opacity: 0.6; }
 	.row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 	.row label { margin: 0; }
+	fieldset { border: 0; padding: 0; margin: 14px 0 0; display: flex; align-items: center; gap: 18px; }
+	legend { float: left; padding: 0; margin-right: 6px; font-size: 0.86rem; color: #c3bdd6; }
+	.choice { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: #ece9f5; font-size: 0.95rem; cursor: pointer; }
+	.choice input { width: auto; accent-color: #8c35fc; }
+	.spaced { margin-top: 14px; }
 	.log .row { margin-top: 0; }
 	.grow { flex: 1; }
 	button { border: 0; border-radius: 8px; padding: 10px 22px; font-size: 0.95rem; font-weight: 600; cursor: pointer; color: #fff; }

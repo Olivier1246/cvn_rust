@@ -4740,6 +4740,43 @@ buttons were pressed through the window's debugging port, not by hand.
 Not seen in that trial: the state "Mining" and this machine's speed, as
 the development network's 29,920 blocks were not waited for.
 
+### The miner in a window: step 2, a pool and the choice of miner
+
+On Nikola's word of 30 December 2026, in the same program:
+
+- **Mining at a pool.** The screen asks where to mine: alone, or at a
+  pool whose address is typed. The address is passed joined to its
+  option, `--pool-mine=HOST`, and only a name or a number of a machine,
+  with a port or without, is passed at all, so that nothing typed in
+  that field can be read by the miner as an option of its own.
+- **The choice of miner.** As the miner chooses (nothing is passed),
+  the built-in miner (`--miner builtin`) or the fast one (`--miner
+  xmrig`). At a pool only the fast miner is offered, as the miner itself
+  requires. The fast miner's own file may be named where it is not in
+  `xmrig-cvn`: it must be a whole path and a file, and is passed as
+  `--xmrig-path=FILE`. The screen says whether a fast miner was found
+  where the miner looks for one (`fast_miner_unpacked` of `cvn-node`).
+- **The window does not take from its own start** any of the five
+  options it sets: `--miner-address`, `--threads`, `--pool-mine`,
+  `--miner`, `--xmrig-path`, written with a space or with `=`.
+- **At a pool the node's figures are empty**: no node runs. The screen
+  says which pool is mined at, and the miner's lines carry the speed and
+  what the pool owes. Reading the pool's page into the screen's figures
+  is not done.
+- The pool, the miner and the fast miner's place last used are kept in
+  `miner_window.json` with the address and the threads.
+
+How it was checked: 20 tests of the window, and the gate. On 30 December
+2026 the built window was tried on Windows at the development network's
+pool with one thread and a fast miner named by its path: the pool accepted
+the machine's first share nine seconds after the start, the screen said
+which pool was mined at, and the button stopped the miner and the fast
+miner with none left behind. A pool's address that was an option and a
+path with no file were each refused before anything was started. Not tried
+on a live network: the built-in and the fast miner chosen for mining
+alone. The tests and the code were written together, so the new tests
+were not first seen to fail.
+
 ### The wallet: odd things settled on 6 December 2026
 
 Nikola was asked about numbers 110, 111 and 113 of `PARITY.md`, and said

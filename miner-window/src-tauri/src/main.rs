@@ -8,9 +8,10 @@
 //! (`runner.rs`) and reads as any program on this machine may
 //! (`figures.rs`).
 //!
-//! This is the first step of the mining app (planned 29 December 2026):
-//! mining alone, on Windows. Mining at a pool, the fast miner's choice, a
-//! trusted node and a pool of one's own come after it.
+//! These are the first two steps of the mining app (planned 29 December
+//! 2026), on Windows: mining alone, and mining at a pool with the choice
+//! between the built-in miner and the fast one. A trusted node and a pool
+//! of one's own come after them.
 
 // A program with a window opens no terminal beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -21,16 +22,16 @@ mod runner;
 mod wiring;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use cvn_node::start::chosen::requested_network_name;
+use cvn_node::start::chosen::{fast_miner_unpacked, requested_network_name};
 use cvn_node::start::places::select_network;
 use serde_json::{Value, json};
 use tauri::{Manager, State};
 
 use figures::{Ask, OverHttp, Ports, figures};
-use runner::{Runner, command_line, find_miner, program_name};
+use runner::{Asked, Runner, command_line, find_miner, program_name};
 
 /// The window's own settings, in the folder it was started in: the
 /// address last mined to and the threads last asked for.
@@ -68,52 +69,77 @@ pub struct Machine {
     pub cores: usize,
     /// Whether the node is being asked for its figures now.
     pub asking: AtomicBool,
+    /// The pool this window's miner was last started at, or nothing if it
+    /// was started to mine alone.
+    pub at_pool: Mutex<String>,
 }
 
-/// The address and the threads last used here: the window's own settings
-/// first, and with none of them the address the miner's settings hold.
-pub fn saved(folder: &Path) -> (String, u32) {
+/// What was last asked for here: the window's own settings first, and
+/// with none of them the address the miner's settings hold.
+pub fn saved(folder: &Path) -> Asked {
     let read = |name: &str| -> Option<Value> {
         serde_json::from_slice(&std::fs::read(folder.join(name)).ok()?).ok()
     };
     if let Some(own) = read(SETTINGS_FILE) {
+        let text = |name: &str| own[name].as_str().unwrap_or("").to_string();
         let threads = own["threads"]
             .as_u64()
             .and_then(|threads| u32::try_from(threads).ok());
-        return (
-            own["address"].as_str().unwrap_or("").to_string(),
-            threads.unwrap_or(0),
-        );
+        return Asked {
+            address: text("address"),
+            threads: threads.unwrap_or(0),
+            pool: text("pool"),
+            miner: text("miner"),
+            fast_miner_path: text("fast_miner_path"),
+        };
     }
     let miners = read(MINERS_SETTINGS_FILE);
     let address = miners
         .as_ref()
         .and_then(|miners| miners["miner_address"].as_str())
         .unwrap_or("");
-    (address.to_string(), 0)
+    Asked {
+        address: address.to_string(),
+        ..Asked::default()
+    }
 }
 
 impl Machine {
     /// What the screen shows before anything is started.
     pub fn settings(&self) -> Value {
-        let (address, threads) = saved(&self.started_in);
+        let saved = saved(&self.started_in);
+        let miner = find_miner(&self.beside, &self.started_in);
+        // The fast miner is looked for where the miner itself looks: in
+        // `xmrig-cvn` in the folder the miner's own file is in.
+        let fast_miner_found = fast_miner_unpacked(miner.as_deref().and_then(Path::parent));
         json!({
-            "address": address,
-            "threads": threads,
+            "address": saved.address,
+            "threads": saved.threads,
+            "pool": saved.pool,
+            "miner": saved.miner,
+            "fast_miner_path": saved.fast_miner_path,
+            "fast_miner_found": fast_miner_found,
             "cores": self.cores,
             "network": self.network,
             "problem": self.problem,
-            "miner_found": find_miner(&self.beside, &self.started_in).is_some(),
+            "miner_found": miner.is_some(),
             "miner_name": program_name(),
         })
     }
 
-    /// Starts the miner to mine alone to an address.
-    pub fn start(&self, address: &str, threads: u32) -> Result<(), String> {
+    /// Starts the miner to mine to an address: alone, or at the pool
+    /// asked for.
+    pub fn start(&self, asked: &Asked) -> Result<(), String> {
         if let Some(problem) = &self.problem {
             return Err(problem.clone());
         }
-        let args = command_line(&self.passed_on, address, threads)?;
+        let args = command_line(&self.passed_on, asked)?;
+        let place = asked.fast_miner_path.trim();
+        if !place.is_empty() && asked.miner.trim() != "builtin" && !Path::new(place).is_file() {
+            return Err(format!(
+                "There is no file at {place}. Give the whole path of the fast miner's own file, or leave the field empty to have it looked for in the folder xmrig-cvn."
+            ));
+        }
         let program = find_miner(&self.beside, &self.started_in).ok_or_else(|| {
             format!(
                 "{} was not found beside this program. Keep the two in one folder, as the release package holds them.",
@@ -122,7 +148,8 @@ impl Machine {
         })?;
         // A node that answers here and is not this window's is someone's
         // running miner: a second one in the same folder would be refused
-        // the chain file, and one elsewhere the ports.
+        // the chain file, and one elsewhere the ports. One started to mine
+        // at a pool beside it would take the machine's work from it.
         if !self.runner.running() && self.ask.page(&self.ports.status_url()).is_some() {
             return Err(ONE_RUNS_HERE.to_string());
         }
@@ -136,8 +163,16 @@ impl Machine {
         self.runner
             .say(&format!("Starting {} {}", program_name(), args.join(" ")));
         self.runner.start(&program, folder, &args)?;
+        *self.at_pool.lock().unwrap_or_else(PoisonError::into_inner) =
+            asked.pool.trim().to_string();
         // What was typed is kept only once it has started a miner.
-        let kept = json!({ "address": address.trim(), "threads": threads });
+        let kept = json!({
+            "address": asked.address.trim(),
+            "threads": asked.threads,
+            "pool": asked.pool.trim(),
+            "miner": asked.miner.trim(),
+            "fast_miner_path": asked.fast_miner_path.trim(),
+        });
         let _ = std::fs::write(self.started_in.join(SETTINGS_FILE), format!("{kept:#}\n"));
         Ok(())
     }
@@ -147,7 +182,19 @@ impl Machine {
     pub fn now(&self, address: &str, after: u64) -> Value {
         let mut now = figures(&*self.ask, &self.ports, address);
         let (next, lines) = self.runner.lines_after(after);
-        now["running"] = json!(self.runner.running());
+        let running = self.runner.running();
+        // At a pool the miner runs no node: the screen is told the pool,
+        // and has the miner's own lines for the rest.
+        let pool = if running {
+            self.at_pool
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        } else {
+            String::new()
+        };
+        now["running"] = json!(running);
+        now["pool"] = json!(pool);
         now["next"] = json!(next);
         now["lines"] = json!(lines);
         now
@@ -175,8 +222,18 @@ async fn start_miner(
     machine: State<'_, Arc<Machine>>,
     address: String,
     threads: u32,
+    pool: String,
+    miner: String,
+    fast_miner_path: String,
 ) -> Result<(), String> {
-    answered(&machine, move |machine| machine.start(&address, threads)).await?
+    let asked = Asked {
+        address,
+        threads,
+        pool,
+        miner,
+        fast_miner_path,
+    };
+    answered(&machine, move |machine| machine.start(&asked)).await?
 }
 
 #[tauri::command]
@@ -266,6 +323,7 @@ fn main() {
         started_in: std::env::current_dir().unwrap_or_default(),
         cores: std::thread::available_parallelism().map_or(1, usize::from),
         asking: AtomicBool::new(false),
+        at_pool: Mutex::default(),
     });
     if let Err(why) = wired(tauri::Builder::default(), machine).run(tauri::generate_context!()) {
         eprintln!("The miner's window could not be opened: {why}");

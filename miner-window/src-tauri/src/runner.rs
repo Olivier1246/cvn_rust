@@ -53,18 +53,54 @@ pub fn find_miner(beside: &Path, started_in: &Path) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 
-/// The options the miner is started with to mine alone: what this
-/// program was itself started with (a network, for one), then the address
-/// to mine to and, where one was asked for, the number of threads.
+/// What a person asks of the window before it starts the miner.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The CVN address to mine to.
+    pub address: String,
+    /// The number of threads, or nought for the miner to choose.
+    pub threads: u32,
+    /// The pool to mine at, or nothing to mine alone.
+    pub pool: String,
+    /// `builtin`, `xmrig`, or nothing for the miner to choose.
+    pub miner: String,
+    /// The whole path of the fast miner, or nothing for it to be looked
+    /// for where the miner looks.
+    pub fast_miner_path: String,
+}
+
+/// The options the window sets itself, and so does not take from its own
+/// start.
+const SET_HERE: [&str; 5] = [
+    "--miner-address",
+    "--threads",
+    "--pool-mine",
+    "--miner",
+    "--xmrig-path",
+];
+
+/// Whether what was typed can be the address of a pool: a name or a
+/// number of a machine, with a port or without. Nothing else is passed on,
+/// so that nothing typed in that field is read as an option.
+fn looks_like_a_pool(pool: &str) -> bool {
+    let first = pool.chars().next();
+    !pool.is_empty()
+        && pool.len() <= 255
+        && first.is_some_and(|first| first.is_ascii_alphanumeric() || first == '[')
+        && pool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+}
+
+/// The options the miner is started with: what this program was itself
+/// started with (a network, for one), then the address to mine to, the
+/// number of threads where one was asked for, the pool where one was
+/// given, and the miner and the fast miner's place where they were chosen.
 ///
-/// An address that is not one is refused here, in the window's own words,
+/// What cannot be right is refused here, in the window's own words,
 /// before any program is started: the miner would refuse it too.
-pub fn command_line(
-    passed_on: &[String],
-    address: &str,
-    threads: u32,
-) -> Result<Vec<String>, String> {
-    let address = address.trim();
+pub fn command_line(passed_on: &[String], asked: &Asked) -> Result<Vec<String>, String> {
+    let address = asked.address.trim();
     if address.is_empty() {
         return Err("Give the CVN address to mine to. The wallet makes one.".to_string());
     }
@@ -73,20 +109,59 @@ pub fn command_line(
             "{address} is not a CVN address. Nobody holds a key for it, so coins mined to it could never be spent."
         ));
     }
-    if threads > MOST_THREADS {
-        return Err(format!("{threads} threads is more than a machine has."));
+    if asked.threads > MOST_THREADS {
+        return Err(format!(
+            "{} threads is more than a machine has.",
+            asked.threads
+        ));
     }
-    for taken in ["--miner-address", "--threads"] {
-        if passed_on.iter().any(|arg| arg == taken) {
+    for taken in SET_HERE {
+        let with_equals = format!("{taken}=");
+        if passed_on
+            .iter()
+            .any(|arg| arg == taken || arg.starts_with(&with_equals))
+        {
             return Err(format!(
                 "This window was started with {taken}, which it sets itself. Start it without."
             ));
         }
     }
+    let pool = asked.pool.trim();
+    if !pool.is_empty() && !looks_like_a_pool(pool) {
+        return Err(format!(
+            "{pool} is not a pool's address. Give the name or the number of the pool's machine, such as pool.example or pool.example:18083, with nothing before or after it."
+        ));
+    }
+    let miner = asked.miner.trim();
+    if !matches!(miner, "" | "builtin" | "xmrig") {
+        return Err(format!(
+            "{miner} is not a miner. The choices are the built-in miner and the fast miner, the CVN edition of XMRig."
+        ));
+    }
+    if !pool.is_empty() && miner == "builtin" {
+        return Err("Only the fast miner, the CVN edition of XMRig, can mine at a pool. Choose it, or mine alone.".to_string());
+    }
+    let place = asked.fast_miner_path.trim();
+    let place_used = !place.is_empty() && miner != "builtin";
+    if place_used && !Path::new(place).is_absolute() {
+        return Err(format!(
+            "{place} is not the whole path of the fast miner on this machine. Give the whole path of its file, from the drive or the root down."
+        ));
+    }
+
     let mut args = passed_on.to_vec();
     args.extend(["--miner-address".to_string(), address.to_string()]);
-    if threads > 0 {
-        args.extend(["--threads".to_string(), threads.to_string()]);
+    if asked.threads > 0 {
+        args.extend(["--threads".to_string(), asked.threads.to_string()]);
+    }
+    if !pool.is_empty() {
+        args.push(format!("--pool-mine={pool}"));
+    }
+    if !miner.is_empty() {
+        args.extend(["--miner".to_string(), miner.to_string()]);
+    }
+    if place_used {
+        args.push(format!("--xmrig-path={place}"));
     }
     Ok(args)
 }
@@ -405,32 +480,136 @@ mod tests {
 
     const ADDRESS: &str = "CVN_9444629fa0d3dcbb27dbbcbbebfd91f626984ca86cd1fbf0";
 
+    /// What is asked for to mine alone, with nothing else chosen.
+    fn alone(address: &str, threads: u32) -> Asked {
+        Asked {
+            address: address.to_string(),
+            threads,
+            ..Asked::default()
+        }
+    }
+
     #[test]
     fn the_miner_is_started_with_the_address_and_the_threads_asked_for() {
         let passed_on = vec!["--network".to_string(), "cvn_testnet".to_string()];
         assert_eq!(
-            command_line(&passed_on, &format!("  {ADDRESS} "), 0).unwrap(),
+            command_line(&passed_on, &alone(&format!("  {ADDRESS} "), 0)).unwrap(),
             ["--network", "cvn_testnet", "--miner-address", ADDRESS]
         );
         assert_eq!(
-            command_line(&[], ADDRESS, 6).unwrap(),
+            command_line(&[], &alone(ADDRESS, 6)).unwrap(),
             ["--miner-address", ADDRESS, "--threads", "6"]
         );
     }
 
     #[test]
     fn an_address_that_is_none_is_refused_before_anything_is_started() {
-        let nothing = command_line(&[], "  ", 0).unwrap_err();
+        let nothing = command_line(&[], &alone("  ", 0)).unwrap_err();
         assert!(nothing.contains("Give the CVN address"), "{nothing}");
         // One letter of a real address changed: its check no longer holds.
         let mistyped = ADDRESS.replace("9444", "9445");
-        let refused = command_line(&[], &mistyped, 0).unwrap_err();
+        let refused = command_line(&[], &alone(&mistyped, 0)).unwrap_err();
         assert!(refused.contains("is not a CVN address"), "{refused}");
-        let too_many = command_line(&[], ADDRESS, MOST_THREADS + 1).unwrap_err();
+        let too_many = command_line(&[], &alone(ADDRESS, MOST_THREADS + 1)).unwrap_err();
         assert!(too_many.contains("more than a machine has"), "{too_many}");
-        // What the window sets is not also taken from its own start.
-        let twice = command_line(&["--threads".to_string(), "2".to_string()], ADDRESS, 0);
-        assert!(twice.unwrap_err().contains("--threads"));
+        // What the window sets is not also taken from its own start,
+        // however it was written there.
+        for taken in [
+            vec!["--threads", "2"],
+            vec!["--pool-mine", "pool.example"],
+            vec!["--pool-mine=pool.example"],
+            vec!["--miner", "xmrig"],
+            vec!["--xmrig-path=C:\\x\\xmrig.exe"],
+        ] {
+            let taken: Vec<String> = taken.into_iter().map(str::to_string).collect();
+            let twice = command_line(&taken, &alone(ADDRESS, 0)).unwrap_err();
+            assert!(twice.contains("which it sets itself"), "{twice}");
+        }
+    }
+
+    #[test]
+    fn mining_at_a_pool_is_asked_of_the_miner_with_the_pools_address() {
+        let at = |pool: &str, miner: &str| Asked {
+            pool: pool.to_string(),
+            miner: miner.to_string(),
+            ..alone(ADDRESS, 4)
+        };
+        // The address is joined to the option, so that nothing typed in
+        // the field can be read as an option of its own.
+        assert_eq!(
+            command_line(&[], &at(" pool.example:18083 ", "")).unwrap(),
+            [
+                "--miner-address",
+                ADDRESS,
+                "--threads",
+                "4",
+                "--pool-mine=pool.example:18083"
+            ]
+        );
+        assert!(command_line(&[], &at("173.199.93.189", "xmrig")).is_ok());
+        assert!(command_line(&[], &at("[2001:db8::1]:18083", "")).is_ok());
+        // Only the fast miner mines at a pool.
+        let built_in = command_line(&[], &at("pool.example", "builtin")).unwrap_err();
+        assert!(built_in.contains("Only the fast miner"), "{built_in}");
+        // What is no address of a machine is refused in the window's words.
+        for odd in [
+            "--miner=builtin",
+            "pool example",
+            "http://pool.example",
+            "a/b",
+            "-x",
+        ] {
+            let refused = command_line(&[], &at(odd, "")).unwrap_err();
+            assert!(
+                refused.contains("is not a pool's address"),
+                "{odd}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_miner_chosen_and_the_fast_miners_place_are_passed_on() {
+        let with = |miner: &str, path: &str| Asked {
+            miner: miner.to_string(),
+            fast_miner_path: path.to_string(),
+            ..alone(ADDRESS, 0)
+        };
+        let place = if cfg!(windows) {
+            r"C:\cvn\xmrig-cvn\xmrig.exe"
+        } else {
+            "/opt/cvn/xmrig-cvn/xmrig"
+        };
+        // Nothing chosen: the miner chooses, as it does from a terminal.
+        assert_eq!(
+            command_line(&[], &with("", "")).unwrap(),
+            ["--miner-address", ADDRESS]
+        );
+        assert_eq!(
+            command_line(&[], &with("builtin", "")).unwrap(),
+            ["--miner-address", ADDRESS, "--miner", "builtin"]
+        );
+        assert_eq!(
+            command_line(&[], &with("xmrig", place)).unwrap(),
+            [
+                "--miner-address",
+                ADDRESS,
+                "--miner",
+                "xmrig",
+                &format!("--xmrig-path={place}")
+            ]
+        );
+        // The built-in miner has no use for the fast miner's place.
+        assert_eq!(
+            command_line(&[], &with("builtin", place)).unwrap(),
+            ["--miner-address", ADDRESS, "--miner", "builtin"]
+        );
+        let unknown = command_line(&[], &with("gpu", "")).unwrap_err();
+        assert!(unknown.contains("is not a miner"), "{unknown}");
+        // A place is the whole path of a file on this machine.
+        for odd in ["xmrig.exe", "--threads=99", "..\\xmrig.exe"] {
+            let refused = command_line(&[], &with("xmrig", odd)).unwrap_err();
+            assert!(refused.contains("the whole path"), "{odd}: {refused}");
+        }
     }
 
     #[test]

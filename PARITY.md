@@ -1973,6 +1973,8 @@ reward, vault and sweep rules. It asks a node for `/tip`, `/blockhash`,
 `/blocks/batch`, `/block` and `/addresses`. The Rust node must answer
 those in the same shapes.
 
+**`/mining`, a page of the Rust node's own.** The Go node has no such page. The Rust node answers `/mining` on its status port with how its own mining goes: `hashes_a_second`, `mining` (yes or no) and `state`, the miner's own words. It is told only to a program on the same machine that asked for this machine by name, as the mining address on `/status` is; to anyone else the page is not there (404). The miner's window reads it. Added on 30 December 2026.
+
 ## Odd things the Go program does
 
 Each of these is in the answer files, so the Rust program was held to it

@@ -128,7 +128,9 @@ const PROOF: usize = 16;
 const PROOF_NAME_AT_MOST: usize = 256;
 
 /// The one page of the second set.
-const STATUS_PAGES: &[&[&str]] = &[&["status"]];
+const STATUS_PAGES: &[&[&str]] = &[&["status"], &["mining"]];
+/// The place of `/mining` in that list.
+const MINING_PAGE: usize = 1;
 
 /// Where a request is to be answered.
 enum Found {
@@ -306,6 +308,10 @@ pub struct Pages {
     block_pages: Arc<Places>,
     /// The address this node mines to (Go: `CustomMinerAddress`).
     miner_address: RwLock<String>,
+    /// How the mining goes, as the miner last said (`note_mining`): hashes
+    /// a second, whether mining is being done, and the miner's own words
+    /// for its state. The Go program keeps none of this for a page.
+    mining: Mutex<(u64, bool, String)>,
     /// Reads the block explorer's page, if it is there to be read.
     explorer: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>,
     /// The pool's pages, on a node that runs a pool (Go: `addPoolPages`).
@@ -431,6 +437,7 @@ impl Pages {
             lists_in_progress: Arc::new(AtomicUsize::new(0)),
             block_pages: Places::new(BLOCK_PAGES_AT_ONCE, BLOCK_PAGES_PER_ADDRESS, 0),
             miner_address: RwLock::new(String::new()),
+            mining: Mutex::new((0, false, String::new())),
             explorer,
             pool: OnceLock::new(),
             pool_to_come: AtomicBool::new(false),
@@ -454,6 +461,17 @@ impl Pages {
     /// the pool starts.
     pub fn set_pool(&self, pool: Arc<PoolPages>) {
         let _ = self.pool.set(pool);
+    }
+
+    /// Notes how the mining goes, for `/mining`: the speed as the program
+    /// counts it, in millions of hashes a second, the miner's words for
+    /// its state, and whether mining is being done.
+    pub fn note_mining(&self, mega_hashes: f64, state: &str, mining: bool) {
+        // A speed is never below nought nor past what the figure holds:
+        // `as` keeps it within both, and takes what is no number for nought.
+        let hashes = (mega_hashes * 1_000_000.0).round() as u64;
+        *self.mining.lock().unwrap_or_else(PoisonError::into_inner) =
+            (hashes, mining, state.to_string());
     }
 
     /// Sets the address this node mines to.
@@ -1031,9 +1049,17 @@ impl Pages {
     pub fn status(&self, request: &Request) -> Response {
         match find(STATUS_PAGES, request) {
             Found::SentOn(response) => response,
+            // How the mining goes is for programs on this machine: to
+            // anyone else that page is not there, however it is asked.
+            Found::Page(MINING_PAGE) if !from_this_machine(request) => {
+                let mut response = Response::new(200);
+                error(&mut response, 404, "404 page not found");
+                response
+            }
             Found::Page(_) if !only_reads(request) => {
                 asked_the_wrong_way(self.json(200, ""), READ_ONLY)
             }
+            Found::Page(MINING_PAGE) => self.mining_page(),
             Found::Page(_) => self.small_page(request),
             Found::Other | Found::Nowhere => {
                 let mut response = Response::new(200);
@@ -1436,10 +1462,7 @@ impl Pages {
         // telling anyone would tie the address coins are paid to to the
         // machine that mines them, which is what a private node keeps to
         // itself.
-        let from_this_machine = split_host_port(&request.remote)
-            .is_some_and(|(host, _)| is_this_machine(host))
-            && asked_as_this_machine(&request.host);
-        let miner_address = if from_this_machine {
+        let miner_address = if from_this_machine(request) {
             self.miner_address
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1459,6 +1482,34 @@ impl Pages {
         ]);
         response
     }
+}
+
+impl Pages {
+    /// How the mining goes, for the miner's window (`miner-window`), which
+    /// starts this program where it draws no window of its own. The Go
+    /// program has no such page.
+    fn mining_page(&self) -> Response {
+        let mut response = self.json(200, "");
+        let (hashes, mining, state) = self
+            .mining
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        response.body = object(&[
+            ("hashes_a_second", hashes.to_string()),
+            ("mining", mining.to_string()),
+            ("state", quoted(&state)),
+        ]);
+        response
+    }
+}
+
+/// Whether a request came from a program on this machine that asked for
+/// this machine by name: what the mining address and the mining speed are
+/// told to, and nobody else.
+fn from_this_machine(request: &Request) -> bool {
+    split_host_port(&request.remote).is_some_and(|(host, _)| is_this_machine(host))
+        && asked_as_this_machine(&request.host)
 }
 
 /// Whether an address is this machine's own loopback address (Go:

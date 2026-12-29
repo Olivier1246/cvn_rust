@@ -2639,3 +2639,62 @@ fn a_network_without_the_root_gives_no_proof() {
         "{\"error\":\"blocks at that height have no root of their transactions on this network, so there is no proof to give\"}\n"
     );
 }
+
+/// The miner's window (`miner-window`) starts this program with nobody at
+/// a terminal, where the program draws no window of its own, and asks it
+/// how the mining goes: `/mining`, beside `/status`. The Go program has no
+/// such page (`PARITY.md`). Like the mining address on `/status`, it is
+/// told to programs on this machine only: to anyone else the page is not
+/// there, so nobody elsewhere learns how fast this machine mines.
+#[test]
+fn the_mining_page_tells_this_machine_how_the_mining_goes() {
+    let mined = three_blocks();
+    let pages = pages_of(&mined);
+    let asked = |from: &str, host: &str, method: &str| {
+        let raw = format!("{method} /mining HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        pages.status(&request_from_bytes(raw.as_bytes(), from).expect("a request"))
+    };
+    // Before the miner has read its speed once.
+    let before = asked("127.0.0.1:50000", "localhost:18082", "GET");
+    assert_eq!(before.status, 200);
+    assert_eq!(header(&before, "Content-Type"), "application/json");
+    assert_eq!(header(&before, "Access-Control-Allow-Origin"), "");
+    assert_eq!(
+        body(&before),
+        "{\"hashes_a_second\":0,\"mining\":false,\"state\":\"\"}\n"
+    );
+    // The speed is the program's own figure, millions of hashes a second,
+    // told in hashes a second; the state is the miner's own words.
+    pages.note_mining(0.001234, "UP TO DATE", true);
+    for (from, host) in [
+        ("127.0.0.1:50000", "localhost:18082"),
+        ("[::1]:50000", "[::1]:18082"),
+        ("127.0.0.1:50000", "127.0.0.1:18082"),
+    ] {
+        assert_eq!(
+            body(&asked(from, host, "GET")),
+            "{\"hashes_a_second\":1234,\"mining\":true,\"state\":\"UP TO DATE\"}\n",
+            "{from} {host}"
+        );
+    }
+    pages.note_mining(0.0, "CATCHING UP 40%", false);
+    assert_eq!(
+        body(&asked("127.0.0.1:50000", "localhost:18082", "GET")),
+        "{\"hashes_a_second\":0,\"mining\":false,\"state\":\"CATCHING UP 40%\"}\n"
+    );
+    // From another machine, or from a page in a browser here that points
+    // its own name at this machine, the page is not there.
+    for (from, host) in [
+        ("203.0.113.5:50000", "localhost:18082"),
+        ("127.0.0.1:50000", "node.example"),
+        ("203.0.113.5:50000", "203.0.113.9:18082"),
+    ] {
+        let elsewhere = asked(from, host, "GET");
+        assert_eq!(elsewhere.status, 404, "{from} {host}");
+        assert_eq!(body(&elsewhere), "404 page not found\n", "{from} {host}");
+    }
+    // It is read and never written to.
+    let refused = asked("127.0.0.1:50000", "localhost:18082", "POST");
+    assert_eq!(refused.status, 405);
+    assert_eq!(header(&refused, "Allow"), "GET, HEAD");
+}

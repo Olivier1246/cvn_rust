@@ -1763,6 +1763,10 @@ pub fn window_round(program: &Program, running: &Running, readings: &mut Reading
             hold.status_short(catching_up, height),
         )
     };
+    // For the miner's window, which reads it from `/mining`.
+    running
+        .pages
+        .note_mining(speeds.now, &status_short, status.1);
     if tick.is_multiple_of(10) {
         voice.list(window::activity_line(
             &voice.time_of_day(),

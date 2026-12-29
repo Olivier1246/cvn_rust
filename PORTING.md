@@ -4702,6 +4702,44 @@ checks and every sentence. What it found, and what was done:
   the program's own start (`main`) is run by no test, and a build for
   trying has the web view's tools.
 
+### The miner in a window: step 1, mining alone
+
+A program of the Rust side's own, on Nikola's word of 29 December 2026: the
+Go program has no miner in a window. It is the first of the applications
+that follow the start of the CVN Testnet.
+
+- **The program is `miner-window`**, built with Tauri 2 and Svelte as the
+  wallet's window is, under the name `cvn_miner_window`. It is a member of
+  the workspace, built or tested by name: `-p cvn-miner-window`.
+- **It starts and stops `cvn_miner`** and does no mining itself. The miner
+  is looked for beside the window's own file, then in the folder it was
+  started in, then in `target\release` under that folder. It is started
+  with what the window was started with (a network, for one), then
+  `--miner-address` and, where a number was chosen, `--threads`
+  (`runner.rs`). On Windows the miner and all it started are held in one
+  job, so that stopping it, or closing the window, leaves none of them.
+- **The figures are the node's own**, read from its pages on this machine:
+  `/status`, `/network`, the balance, and `/mining` (`figures.rs`).
+  `/mining` is a page added to the node for this (see `PARITY.md`, "What
+  the public pages promise"): the miner notes its speed and its state
+  there as it prints them.
+- **It never asks for a private key.** It takes an address, refuses one
+  that is not a CVN address before anything is started, and keeps the
+  address and the threads last used in `miner_window.json`. The miner's
+  `miner_config.json` is read once for an address and never written.
+- **Beside a miner that already runs on the machine it starts nothing**,
+  and shows that miner's figures.
+
+How it was checked: 17 tests of the window (`runner.rs`, `wiring.rs`), one
+of the page (`pages_by_hand.rs`), and the gate. On 30 December 2026 the
+built window was tried on Windows on the development network from a folder
+of its own: it started the miner, showed its lines and the node's height,
+difficulty and network speed, stopped it on the button, and stopped it
+when the window was closed, with no program left behind either time. The
+buttons were pressed through the window's debugging port, not by hand.
+Not seen in that trial: the state "Mining" and this machine's speed, as
+the development network's 29,920 blocks were not waited for.
+
 ### The wallet: odd things settled on 6 December 2026
 
 Nikola was asked about numbers 110, 111 and 113 of `PARITY.md`, and said

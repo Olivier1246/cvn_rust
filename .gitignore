@@ -8,6 +8,11 @@
 /wallet-window/node_modules/
 /wallet-window/src-tauri/target/
 /wallet-window/src-tauri/gen/
+# The miner window, in the same way, and its own settings
+/miner-window/node_modules/
+/miner-window/src-tauri/target/
+/miner-window/src-tauri/gen/
+/miner_window.json
 # A miner's own settings, with its owner's address
 /miner_config.json
 # What a node started from this folder leaves here (the launchers start it

@@ -1,0 +1,42 @@
+# The miner in a window: a program of its own, and a member of the
+# workspace two folders up, whose lock file is its lock file too (the
+# workspace's `Cargo.toml` says why of the wallet's window, and it holds
+# here). No rule of the chain is here, and no key: the window starts
+# `cvn_miner`, the tested program, watches it and stops it.
+[package]
+name = "cvn-miner-window"
+version = "0.1.0"
+edition = "2024"
+description = "The Covenant Standard (CVN) miner in a window"
+
+[[bin]]
+name = "cvn_miner_window"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `custom-protocol` has every build carry its own screen, the one in
+# `../dist`, as the wallet's window does.
+tauri = { version = "2", features = ["custom-protocol"] }
+# What an address looks like, and an amount written out.
+cvn-core = { path = "../../crates/cvn-core" }
+# The way to a node's pages over HTTP, as the wallet asks them.
+cvn-net = { path = "../../crates/cvn-net" }
+# Which network was asked for and what its ports are, written once.
+cvn-node = { path = "../../crates/cvn-node" }
+# What the node's pages answer is read, and what the screen is told is
+# written. The crate is in the lock file already, at this version.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+
+# The miner and whatever it starts are held in one job, so that none of it
+# outlives the window (`src/runner.rs`). The crate is in the lock file
+# already, under Tauri, at this version: nothing new is fetched for it.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
+# The window's own test harness, to make the calls as the screen does.
+tauri = { version = "2", features = ["test"] }

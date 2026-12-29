@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cvn-core", "crates/cvn-miner", "crates/cvn-net", "crates/cvn-node", "crates/cvn-pool", "crates/cvn-randomx", "crates/cvn-sign", "crates/cvn-store", "crates/cvn-wallet", "wallet-window/src-tauri"]
+members = ["crates/cvn-core", "crates/cvn-miner", "crates/cvn-net", "crates/cvn-node", "crates/cvn-pool", "crates/cvn-randomx", "crates/cvn-sign", "crates/cvn-store", "crates/cvn-wallet", "wallet-window/src-tauri", "miner-window/src-tauri"]
 # The wallet in a window is a member, and is left out of a command that
 # names no package: Tauri, which draws it, is not built on Linux here, and
 # a command over the node's crates builds them as it did before the window
@@ -28,4 +28,9 @@ opt-level = 3
 
 # The wallet window's program carries no symbols, as it never has.
 [profile.release.package.cvn-wallet-window]
+strip = true
+
+# The miner in a window is a member in the same way and for the same
+# reasons, named to be built or tested: `-p cvn-miner-window`.
+[profile.release.package.cvn-miner-window]
 strip = true

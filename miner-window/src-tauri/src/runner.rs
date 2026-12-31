@@ -60,8 +60,10 @@ pub struct Asked {
     pub address: String,
     /// The number of threads, or nought for the miner to choose.
     pub threads: u32,
-    /// The pool to mine at, or nothing to mine alone.
+    /// The pool to mine at, or nothing to mine alone or through a node.
     pub pool: String,
+    /// The trusted public node to mine through, or nothing.
+    pub trusted_node: String,
     /// `builtin`, `xmrig`, or nothing for the miner to choose.
     pub miner: String,
     /// The whole path of the fast miner, or nothing for it to be looked
@@ -71,10 +73,11 @@ pub struct Asked {
 
 /// The options the window sets itself, and so does not take from its own
 /// start.
-const SET_HERE: [&str; 5] = [
+const SET_HERE: [&str; 6] = [
     "--miner-address",
     "--threads",
     "--pool-mine",
+    "--node-mine",
     "--miner",
     "--xmrig-path",
 ];
@@ -128,9 +131,18 @@ pub fn command_line(passed_on: &[String], asked: &Asked) -> Result<Vec<String>, 
         }
     }
     let pool = asked.pool.trim();
+    let trusted_node = asked.trusted_node.trim();
+    if !pool.is_empty() && !trusted_node.is_empty() {
+        return Err("Choose either a pool or a trusted node, not both.".to_string());
+    }
     if !pool.is_empty() && !looks_like_a_machine(pool) {
         return Err(format!(
             "{pool} is not a pool's address. Give the name or the number of the pool's machine, such as pool.example or pool.example:18083, with nothing before or after it."
+        ));
+    }
+    if !trusted_node.is_empty() && !looks_like_a_machine(trusted_node) {
+        return Err(format!(
+            "{trusted_node} is not a trusted node's address. Give the name or the number of the node's machine, such as node.example or node.example:18083, with nothing before or after it."
         ));
     }
     let miner = asked.miner.trim();
@@ -141,6 +153,9 @@ pub fn command_line(passed_on: &[String], asked: &Asked) -> Result<Vec<String>, 
     }
     if !pool.is_empty() && miner == "builtin" {
         return Err("Only the fast miner, the CVN edition of XMRig, can mine at a pool. Choose it, or mine alone.".to_string());
+    }
+    if !trusted_node.is_empty() && miner == "builtin" {
+        return Err("Only the fast miner, the CVN edition of XMRig, can mine through a trusted node. Choose it, or mine alone.".to_string());
     }
     let place = asked.fast_miner_path.trim();
     let place_used = !place.is_empty() && miner != "builtin";
@@ -157,6 +172,9 @@ pub fn command_line(passed_on: &[String], asked: &Asked) -> Result<Vec<String>, 
     }
     if !pool.is_empty() {
         args.push(format!("--pool-mine={pool}"));
+    }
+    if !trusted_node.is_empty() {
+        args.push(format!("--node-mine={trusted_node}"));
     }
     if !miner.is_empty() {
         args.extend(["--miner".to_string(), miner.to_string()]);
@@ -519,6 +537,8 @@ mod tests {
             vec!["--threads", "2"],
             vec!["--pool-mine", "pool.example"],
             vec!["--pool-mine=pool.example"],
+            vec!["--node-mine", "node.example"],
+            vec!["--node-mine=node.example"],
             vec!["--miner", "xmrig"],
             vec!["--xmrig-path=C:\\x\\xmrig.exe"],
         ] {
@@ -563,6 +583,44 @@ mod tests {
             let refused = command_line(&[], &at(odd, "")).unwrap_err();
             assert!(
                 refused.contains("is not a pool's address"),
+                "{odd}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn mining_through_a_trusted_node_is_asked_with_the_nodes_address() {
+        let through = |node: &str, miner: &str| Asked {
+            trusted_node: node.to_string(),
+            miner: miner.to_string(),
+            ..alone(ADDRESS, 4)
+        };
+        assert_eq!(
+            command_line(&[], &through(" node.example:18083 ", "")).unwrap(),
+            [
+                "--miner-address",
+                ADDRESS,
+                "--threads",
+                "4",
+                "--node-mine=node.example:18083"
+            ]
+        );
+        let built_in = command_line(&[], &through("node.example", "builtin")).unwrap_err();
+        assert!(built_in.contains("Only the fast miner"), "{built_in}");
+        let both = command_line(
+            &[],
+            &Asked {
+                pool: "pool.example".to_string(),
+                trusted_node: "node.example".to_string(),
+                ..alone(ADDRESS, 0)
+            },
+        )
+        .unwrap_err();
+        assert!(both.contains("not both"), "{both}");
+        for odd in ["--miner=builtin", "http://node.example", "a/b", "-x"] {
+            let refused = command_line(&[], &through(odd, "")).unwrap_err();
+            assert!(
+                refused.contains("is not a trusted node's address"),
                 "{odd}: {refused}"
             );
         }

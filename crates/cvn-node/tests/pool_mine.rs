@@ -820,3 +820,70 @@ fn stands_in_for_a_fast_miner_on_windows() {
     .unwrap();
     out.flush().unwrap();
 }
+
+#[test]
+fn trusted_node_options_and_network_page_checks() {
+    use cvn_node::start::chosen::{node_mine_requested, work_server_requested};
+    use cvn_node::start::pool_mine::{
+        NodeFacts, node_facts_problem, node_miner_report, read_node_facts,
+    };
+
+    let args = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(!work_server_requested(&args(&[])));
+    assert!(work_server_requested(&args(&["--work-server"])));
+    assert_eq!(node_mine_requested(&args(&[])), None);
+    let spaced = node_mine_requested(&args(&["--node-mine", "node.example"])).unwrap();
+    assert_eq!(spaced.asked_by, "--node-mine");
+    assert_eq!(spaced.given, "node.example");
+    let joined = node_mine_requested(&args(&["--node-mine=node.example:18083"])).unwrap();
+    assert_eq!(joined.given, "node.example:18083");
+
+    struct OnePage(Option<Answer>);
+    impl Web for OnePage {
+        fn get(&self, _url: &str, _within: Duration, _at_most: u64) -> Option<Answer> {
+            self.0.clone()
+        }
+        fn get_where_asked(&self, _url: &str, _within: Duration, _at_most: u64) -> Option<Answer> {
+            self.0.clone()
+        }
+        fn post_json(
+            &self,
+            _url: &str,
+            _body: &[u8],
+            _within: Duration,
+            _at_most: u64,
+        ) -> Result<Answer, String> {
+            Err("unused".to_string())
+        }
+    }
+
+    let ok_web = OnePage(Some(Answer {
+        status: 200,
+        body: br#"{"network":"cvn_testnet","height":5916,"difficulty":1050000}"#.to_vec(),
+        whole: true,
+    }));
+    let facts = read_node_facts(&ok_web, "http://node.example:18081").unwrap();
+    assert_eq!(
+        facts,
+        NodeFacts {
+            network: "cvn_testnet".to_string(),
+            height: 5916,
+            difficulty: 1050000,
+        }
+    );
+    assert_eq!(node_facts_problem(&facts, "cvn_testnet"), None);
+    let wrong = node_facts_problem(&facts, "devnet").unwrap();
+    assert!(wrong.contains("cvn_testnet") && wrong.contains("devnet"));
+
+    let state = PoolMinerState::default();
+    let now = Instant::now();
+    assert!(node_miner_report(&state, now).contains("Not connected to the node"));
+    state.read(USE_POOL, now);
+    state.read(SPEED, now);
+    state.read(TAKEN, now);
+    let line = node_miner_report(&state, now);
+    assert!(
+        line.contains("1234 H/s") && line.contains("Accepted 1"),
+        "{line}"
+    );
+}

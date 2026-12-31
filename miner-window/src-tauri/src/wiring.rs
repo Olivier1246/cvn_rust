@@ -174,6 +174,7 @@ fn machine_in(folder: &std::path::Path, node: Arc<StandIn>) -> Arc<Machine> {
         cores: 8,
         asking: AtomicBool::new(false),
         at_pool: Default::default(),
+        at_node: Default::default(),
         following: Default::default(),
         kept: Default::default(),
     })
@@ -197,11 +198,12 @@ fn the_window_keeps_its_own_settings_and_reads_the_miners_address_once() {
     )
     .unwrap();
     assert_eq!(saved(folder.path()), alone(ADDRESS, 6));
-    // And the pool, the miner and the fast miner's place last used.
+    // And the pool, the trusted node, the miner and the fast miner's place
+    // last used.
     std::fs::write(
         folder.path().join(SETTINGS_FILE),
         format!(
-            "{{\"address\": \"{ADDRESS}\", \"threads\": 2, \"pool\": \"pool.example\", \"miner\": \"xmrig\", \"fast_miner_path\": \"/opt/xmrig\"}}"
+            "{{\"address\": \"{ADDRESS}\", \"threads\": 2, \"pool\": \"pool.example\", \"trusted_node\": \"node.example\", \"miner\": \"xmrig\", \"fast_miner_path\": \"/opt/xmrig\"}}"
         ),
     )
     .unwrap();
@@ -209,6 +211,7 @@ fn the_window_keeps_its_own_settings_and_reads_the_miners_address_once() {
         saved(folder.path()),
         Asked {
             pool: "pool.example".to_string(),
+            trusted_node: "node.example".to_string(),
             miner: "xmrig".to_string(),
             fast_miner_path: "/opt/xmrig".to_string(),
             ..alone(ADDRESS, 2)
@@ -519,7 +522,14 @@ const CALLS: [(&str, &str, &[&str]); 4] = [
     (
         "StartMiner",
         "start_miner",
-        &["address", "threads", "pool", "miner", "fastMinerPath"],
+        &[
+            "address",
+            "threads",
+            "pool",
+            "trustedNode",
+            "miner",
+            "fastMinerPath",
+        ],
     ),
     ("StopMiner", "stop_miner", &[]),
     ("MinerNow", "miner_now", &["address", "follow", "after"]),
@@ -596,6 +606,7 @@ fn the_four_commands_answer_through_the_window() {
     assert_eq!(settings["miner_found"], false);
     assert_eq!(settings["address"], "");
     assert_eq!(settings["pool"], "");
+    assert_eq!(settings["trusted_node"], "");
     assert_eq!(settings["follow"], "");
     assert_eq!(settings["miner"], "");
     assert_eq!(settings["fast_miner_found"], false);
@@ -623,7 +634,7 @@ fn the_four_commands_answer_through_the_window() {
     // A refusal comes back as the command's fault, in the window's words.
     let refused = call(
         "start_miner",
-        json!({ "address": "CVN_nothing", "threads": 0, "pool": "", "miner": "", "fastMinerPath": "" }),
+        json!({ "address": "CVN_nothing", "threads": 0, "pool": "", "trustedNode": "", "miner": "", "fastMinerPath": "" }),
     )
     .expect_err("refused");
     assert!(

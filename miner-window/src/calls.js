@@ -6,8 +6,8 @@ export function WindowSettings() {
   return invoke('window_settings');
 }
 
-export function StartMiner(address, threads, pool, miner, fastMinerPath) {
-  return invoke('start_miner', { address, threads, pool, miner, fastMinerPath });
+export function StartMiner(address, threads, pool, trustedNode, miner, fastMinerPath) {
+  return invoke('start_miner', { address, threads, pool, trustedNode, miner, fastMinerPath });
 }
 
 export function StopMiner() {

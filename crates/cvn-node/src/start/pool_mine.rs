@@ -975,3 +975,195 @@ pub fn run_pool_miner(program: &Program, chosen: &Chosen, asked: &PoolMine) -> i
     ));
     1
 }
+
+/// What a trusted public node says of itself on `/network`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NodeFacts {
+    pub network: String,
+    pub height: i64,
+    pub difficulty: i64,
+}
+
+/// Reads what a trusted public node says of itself from `/network`, or
+/// says why nothing was read.
+pub fn read_node_facts(web: &dyn Web, page_address: &str) -> Result<NodeFacts, String> {
+    let body = pool_page_read(web, &format!("{page_address}/network"))?;
+    let found = read_plain_fields(&body, &["network", "height", "difficulty"])
+        .map_err(|_| "the page could not be read as JSON".to_string())?;
+    let facts = NodeFacts {
+        network: text_of(&found[0]).ok_or("a field was not text")?,
+        height: whole_of(&found[1]).ok_or("a field was not a whole number")?,
+        difficulty: whole_of(&found[2]).ok_or("a field was not a whole number")?,
+    };
+    if facts.network.is_empty() || facts.height < 0 || facts.difficulty < 0 {
+        return Err("the figures did not make sense".to_string());
+    }
+    Ok(facts)
+}
+
+/// What is wrong with a trusted node's `/network` answer, if anything:
+/// nothing if it is on `expected_network`, or why not.
+pub fn node_facts_problem(facts: &NodeFacts, expected_network: &str) -> Option<String> {
+    if !facts.network.is_empty() && facts.network != expected_network {
+        return Some(format!(
+            "this node is on {}, and this program is on {expected_network}",
+            shown_plainly(&facts.network, 40)
+        ));
+    }
+    None
+}
+
+/// The line printed now and then while mining through a trusted node: this
+/// machine's speed and any blocks accepted, stale or refused.
+pub fn node_miner_report(state: &PoolMinerState, now: Instant) -> String {
+    let figures = state.figures(now);
+    let first = match figures.speed {
+        _ if !figures.connected => {
+            "Not connected to the node at the moment; the fast miner keeps trying".to_string()
+        }
+        Some(speed) => hashes_text(speed),
+        None => "Connected".to_string(),
+    };
+    let mut work = format!("Accepted {}", figures.taken);
+    if figures.late > 0 {
+        work.push_str(&format!(", Stale {}", figures.late));
+    }
+    if figures.refused > 0 {
+        work.push_str(&format!(", Refused {}", figures.refused));
+    }
+    format!("{first} · {work}")
+}
+
+/// Mines alone through a trusted public node until the program is closed.
+/// Starts the fast miner pointed at the node's work server, paying this
+/// machine's own address directly, with no local node and no local chain.
+pub fn run_node_miner(program: &Program, chosen: &Chosen, asked: &PoolMine) -> i32 {
+    let voice: &Arc<Voice> = &program.voice;
+    let rule = "=".repeat(68);
+    voice.print(&rule);
+    voice.print(&format!(
+        " MINING THROUGH A TRUSTED NODE ON {}",
+        chosen.network.name.to_uppercase()
+    ));
+    voice.print(&rule);
+    let getenv = |name: &str| program.env(name);
+    let miner_address = match resolve_miner_address(&program.args, &getenv, asked.settings) {
+        Ok(resolved) => {
+            if let Some(said) = &resolved.said {
+                voice.print(said);
+            }
+            resolved.address
+        }
+        Err(why) => {
+            voice.print(&format!("🚨 {why}"));
+            return 1;
+        }
+    };
+    let path = match locate_fast_miner(
+        &program.args,
+        asked.settings,
+        program.program_folder.as_deref(),
+        &program.folder,
+        &program.fast_miner.version_of,
+    ) {
+        Ok(path) => path,
+        Err(why) => {
+            voice.print("🚨 Mining through a trusted node needs the fast miner. The built-in miner takes its work");
+            voice.print("   from the node in this program and cannot work for a node elsewhere.");
+            voice.print(&format!("   {why}"));
+            voice.print("   How to get it is in MINING_GUIDE.md, \"Using the fast miner\".");
+            return 1;
+        }
+    };
+    if asked.miner == Miner::BuiltIn {
+        voice.print(
+            " The built-in miner cannot work for a node elsewhere, so the fast miner is used.",
+        );
+    }
+    let target = asked.target;
+    voice.print(&format!(
+        " Trusted node:  {target}   (asked for with {})",
+        asked.asked_by
+    ));
+    voice.print(&format!(" Your address:  {miner_address}"));
+    voice.print("                Every block this machine finds pays this address directly.");
+    voice.print(&format!(" Fast miner:    {}", path.display()));
+    voice.print(
+        " No node runs on this machine and no chain is kept. The trusted node builds the blocks.",
+    );
+
+    let web = Arc::clone(&program.wallet_world.web);
+    let page_address = pool_page_address_of(target, chosen.net.sync_port);
+    match read_node_facts(web.as_ref(), &page_address) {
+        Err(why) if why == "it did not answer" => voice.print(&format!(
+            " The node's page at {page_address}/network did not answer, so its network could not be checked yet."
+        )),
+        Err(why) => voice.print(&format!(
+            " The node's page at {page_address}/network gave nothing to go by ({why})."
+        )),
+        Ok(facts) => {
+            if let Some(problem) = node_facts_problem(&facts, &chosen.network.name) {
+                voice.print(&format!("🚨 {problem}"));
+                return 1;
+            }
+            voice.print(&format!(
+                " The node says: height #{}, difficulty {}.",
+                facts.height, facts.difficulty
+            ));
+        }
+    }
+    voice.print(&rule);
+    newer_release::watch_for_newer_releases(program, Told::InTheLog);
+
+    let state = Arc::new(PoolMinerState::default());
+    let around = Arc::new(AtThePool {
+        state: Arc::clone(&state),
+        say: {
+            let voice = Arc::clone(voice);
+            Box::new(move |line| voice.log(line))
+        },
+        machine: program.fast_miner.clone(),
+        stop: Arc::clone(&asked.stop),
+    });
+    {
+        let (voice, stop) = (Arc::clone(voice), Arc::clone(&asked.stop));
+        let state = Arc::clone(&state);
+        let _ = std::thread::Builder::new()
+            .name("node miner's report".to_string())
+            .spawn(move || {
+                let mut waited = Duration::ZERO;
+                while !stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(LOOK_EVERY);
+                    waited += LOOK_EVERY;
+                    if waited >= REPORT_EVERY {
+                        waited = Duration::ZERO;
+                        voice.log(&format!(
+                            "{PICK}{AS_PICTURE} [NODE] {}",
+                            node_miner_report(&state, Instant::now())
+                        ));
+                    }
+                }
+            });
+    }
+    let arguments = fast_miner_arguments(
+        target,
+        &miner_address,
+        mining_threads(&program.args, program.cores),
+        program.cores,
+    );
+    let Some(reason) = supervise_pool_miner(&path, &arguments, &around) else {
+        return 0;
+    };
+    asked.stop.store(true, Ordering::SeqCst);
+    voice.print(&format!(
+        "🚨 The fast miner stopped {FAILURES_BORNE} times in a row within seconds of starting ({reason})."
+    ));
+    voice.print(
+        "   Mining through a trusted node cannot go on without it. Start it by hand to see what it says:",
+    );
+    voice.print(&format!(
+        "   {} -o {target} -u {miner_address} -a rx/0",
+        path.display()
+    ));
+    1
+}

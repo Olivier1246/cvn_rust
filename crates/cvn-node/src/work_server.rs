@@ -1296,10 +1296,12 @@ impl WorkServer {
                                 "{PICK}{AS_PICTURE} [POOL] A miner joined: {login} ({}).",
                                 client.remote
                             )));
-                        } else if connected == 1 {
+                        } else if connected == 1 && !self.own_address.is_empty() {
                             (self.say)(WorkSaid::Announced(format!(
                                 "{line} The built-in miner is paused."
                             )));
+                        } else if connected == 1 {
+                            (self.say)(WorkSaid::Announced(line));
                         } else {
                             (self.say)(WorkSaid::Noted(line));
                         }

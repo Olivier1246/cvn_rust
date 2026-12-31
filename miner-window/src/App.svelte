@@ -9,10 +9,12 @@
 	let settings = $state(null);
 	let address = $state('');
 	let threads = $state(0);
-	// 'alone' or 'pool'; the pool's address; '' (the miner chooses),
-	// 'builtin' or 'xmrig'; and the fast miner's place, if one is given.
+	// 'alone', 'node' (through a trusted public node) or 'pool'; the pool's
+	// or trusted node's address; '' (the miner chooses), 'builtin' or
+	// 'xmrig'; and the fast miner's place, if one is given.
 	let where = $state('alone');
 	let pool = $state('');
+	let trustedNode = $state('');
 	let miner = $state('');
 	let fastMinerPath = $state('');
 	// A node elsewhere that is trusted, followed for the network's figures.
@@ -43,6 +45,7 @@
 	let standing = $derived.by(() => {
 		if (!now) return { words: 'Asking…', kind: 'quiet' };
 		if (now.running && now.pool) return { words: `Mining at the pool ${now.pool}`, kind: 'good' };
+		if (now.running && now.trusted_node) return { words: `Mining through the trusted node ${now.trusted_node}`, kind: 'good' };
 		if (!now.node && now.running) return { words: 'Starting: the miner is not answering yet', kind: 'wait' };
 		if (!now.node) return { words: 'Not running', kind: 'quiet' };
 		const whose = now.running ? '' : ' (started outside this window)';
@@ -73,8 +76,10 @@
 	// While a miner runs, of this window or not, nothing is chosen anew.
 	let fixed = $derived(Boolean(now && (now.running || now.node)));
 	let atPool = $derived(where === 'pool');
-	// Only the fast miner mines at a pool.
-	let minerAsked = $derived(atPool && miner === 'builtin' ? '' : miner);
+	let atNode = $derived(where === 'node');
+	let remote = $derived(atPool || atNode);
+	// Only the fast miner mines at a pool or through a trusted node.
+	let minerAsked = $derived(remote && miner === 'builtin' ? '' : miner);
 	let canStart = $derived(Boolean(settings && !settings.problem && now && !now.running && !now.node && !busy));
 
 	async function ask() {
@@ -96,7 +101,14 @@
 		refusal = '';
 		busy = true;
 		try {
-			await StartMiner(address, Number(threads), atPool ? pool : '', minerAsked, fastMinerPath);
+			await StartMiner(
+				address,
+				Number(threads),
+				atPool ? pool : '',
+				atNode ? trustedNode : '',
+				minerAsked,
+				fastMinerPath,
+			);
 		} catch (why) {
 			refusal = String(why);
 		}
@@ -135,7 +147,8 @@
 			address = settings.address;
 			threads = settings.threads;
 			pool = settings.pool;
-			where = settings.pool ? 'pool' : 'alone';
+			trustedNode = settings.trusted_node;
+			where = settings.pool ? 'pool' : settings.trusted_node ? 'node' : 'alone';
 			miner = settings.miner;
 			fastMinerPath = settings.fast_miner_path;
 			follow = settings.follow;
@@ -155,7 +168,9 @@
 			<h1>Covenant Standard <span>(CVN)</span> Miner</h1>
 			<p class="quiet">{atPool
 				? 'Mining at a pool: this machine works for the pool and is paid its part of every block the pool finds.'
-				: 'Mining alone: this machine runs its own node and keeps every block it finds.'}</p>
+				: atNode
+					? 'Mining through a trusted node: this machine keeps no chain and every block it finds pays your address directly.'
+					: 'Mining alone: this machine runs its own node and keeps every block it finds.'}</p>
 		</div>
 		{#if settings}<span class="pill">{settings.network}</span>{/if}
 	</header>
@@ -177,8 +192,15 @@
 		<fieldset disabled={fixed}>
 			<legend>Where to mine</legend>
 			<label class="choice"><input type="radio" name="where" value="alone" bind:group={where} /> Alone</label>
+			<label class="choice"><input type="radio" name="where" value="node" bind:group={where} /> Through a trusted node</label>
 			<label class="choice"><input type="radio" name="where" value="pool" bind:group={where} /> At a pool</label>
 		</fieldset>
+		{#if atNode}
+			<label for="trusted-node" class="spaced">The trusted node's address</label>
+			<input id="trusted-node" type="text" spellcheck="false" autocomplete="off" placeholder="node.example"
+				bind:value={trustedNode} disabled={fixed} />
+			<p class="quiet">The name or the number of a public node you trust, with or without a port. This machine runs no node and keeps no copy of the chain; every block you find pays your address directly.</p>
+		{/if}
 		{#if atPool}
 			<label for="pool" class="spaced">The pool's address</label>
 			<input id="pool" type="text" spellcheck="false" autocomplete="off" placeholder="pool.example"
@@ -189,8 +211,8 @@
 		<div class="row">
 			<label for="miner">Miner</label>
 			<select id="miner" bind:value={miner} disabled={fixed}>
-				<option value="">{atPool ? 'Fast (the CVN edition of XMRig)' : 'As the miner chooses'}</option>
-				{#if !atPool}
+				<option value="">{remote ? 'Fast (the CVN edition of XMRig)' : 'As the miner chooses'}</option>
+				{#if !remote}
 					<option value="builtin">Built-in</option>
 					<option value="xmrig">Fast (the CVN edition of XMRig)</option>
 				{/if}
@@ -201,7 +223,7 @@
 					: 'No fast miner was found in a folder xmrig-cvn beside the miner.'}</span>
 			{/if}
 		</div>
-		{#if atPool || miner !== 'builtin'}
+		{#if remote || miner !== 'builtin'}
 			<label for="fast" class="spaced">The fast miner's file, if it is somewhere else</label>
 			<input id="fast" type="text" spellcheck="false" autocomplete="off"
 				placeholder="Empty: looked for in the folder xmrig-cvn"
@@ -261,7 +283,9 @@
 			<strong>{balance ? `${balance.amount} CVN` : '—'}</strong>
 			<span class="quiet">{now && now.running && now.pool && !balance
 				? 'The pool keeps the account: the lines below say what it owes'
-				: balance ? balance.from : "As this machine's node counts it"}</span>
+				: now && now.running && now.trusted_node && !balance
+					? 'Name a node to follow above to see this address\'s balance'
+					: balance ? balance.from : "As this machine's node counts it"}</span>
 		</div>
 		<div class="tile">
 			<small>Block height</small>

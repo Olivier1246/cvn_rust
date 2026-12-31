@@ -33,10 +33,10 @@ use cvn_wallet::keys::new_key_pair;
 use super::backups::{BackupSchedule, run_backup_command};
 use super::chosen::{
     self, Getenv, Miner, SettingsFile, chosen_miner, fast_miner_unpacked, has_argument,
-    mining_switched_off, names_with_other_capitals, network_named_twice, pool_address_requested,
-    pool_mine_place, pool_mine_requested, pool_mine_target, pool_pay_requested, read_settings,
-    requested_network_name, resolve_miner_address, seeds_given, seeds_not_used_line,
-    settings_problem, unreadable_seeds_lines,
+    mining_switched_off, names_with_other_capitals, network_named_twice, node_mine_requested,
+    pool_address_requested, pool_mine_place, pool_mine_requested, pool_mine_target,
+    pool_pay_requested, read_settings, requested_network_name, resolve_miner_address, seeds_given,
+    seeds_not_used_line, settings_problem, unreadable_seeds_lines, work_server_requested,
 };
 use super::ending;
 use super::fast_miner::{self, ReportedSpeed, fast_miner_arguments, locate_fast_miner};
@@ -44,7 +44,7 @@ use super::join_check::{Asking, Outcome, join_before_mining};
 use super::newer_release;
 use super::places::{self, genesis_shown, listen_address, select_network};
 use super::pool::{PoolRunning, run_pool_backup_command, start_pool};
-use super::pool_mine::{PoolMine, run_pool_miner};
+use super::pool_mine::{PoolMine, run_node_miner, run_pool_miner};
 use super::pool_pay::run_pool_pay;
 use super::speed_test;
 use super::voice::{Voice, file_stamp_at};
@@ -208,6 +208,8 @@ pub struct Plan {
     pub seed_only: bool,
     /// The node runs a pool: it hands out work and does not mine itself.
     pub is_pool: bool,
+    /// The node opens its work server without running the built-in miner.
+    pub work_server: bool,
     pub private: bool,
     /// The address mining pays; empty on a node that does not mine. On a
     /// pool, the address its own outputs pay.
@@ -399,8 +401,15 @@ pub fn decide(program: &Program) -> Decided {
         Err(why) => return refuse(why),
     };
     let is_pool = pool.is_some();
+    let work_server = work_server_requested(args);
     if is_pool && seed_only {
         return refuse("--pool and --no-mining were both given. A pool builds blocks; a node that does not mine cannot be one".to_string());
+    }
+    if is_pool && work_server {
+        return refuse(
+            "--pool and --work-server were both given. A pool already runs a work server"
+                .to_string(),
+        );
     }
     if is_pool && !network_uses_randomx(&chosen.network) {
         return refuse(format!(
@@ -408,11 +417,88 @@ pub fn decide(program: &Program) -> Decided {
             chosen.network.name
         ));
     }
-    if let Some(asked) = pool_mine_requested(args, &settings) {
+    if work_server && !network_uses_randomx(&chosen.network) {
+        return refuse(format!(
+            "a work server needs a network mined with RandomX, and {} is not one",
+            chosen.network.name
+        ));
+    }
+    let pool_mine = pool_mine_requested(args, &settings);
+    let node_mine = node_mine_requested(args);
+    if let Some(asked) = node_mine {
+        let by = &asked.asked_by;
+        if is_pool {
+            return refuse(format!(
+                "--pool makes this node a pool, and {by} asks it to mine through another node. Give one of the two"
+            ));
+        }
+        if work_server {
+            return refuse(format!(
+                "--work-server runs a node, and {by} asks it to mine through another node. Give one of the two"
+            ));
+        }
+        if seed_only {
+            return refuse(format!(
+                "mining is switched off on this node, and {by} asks it to mine through a trusted node. Give one of the two"
+            ));
+        }
+        if pool_mine.is_some() {
+            return refuse(
+                "--node-mine and --pool-mine were both given. Give one of the two".to_string(),
+            );
+        }
+        if asked.given.trim().is_empty() {
+            return refuse(
+                "--node-mine needs the trusted node's address: --node-mine HOST".to_string(),
+            );
+        }
+        if chosen.places.stratum_port <= 0 {
+            return refuse(format!(
+                "{} is not mined with RandomX, so mining through a trusted node is not available on it",
+                chosen.network.name
+            ));
+        }
+        let target = match pool_mine_target(&asked.given, chosen.places.stratum_port) {
+            Ok(target) => target,
+            Err(not_one) => {
+                voice.print(&format!("🚨 {not_one}"));
+                return Decided::Ends(POOL_ADDRESS_REFUSED);
+            }
+        };
+        if let Some(no_mining_port) = chosen.no_mining_port(&target) {
+            voice.print(&format!("🚨 {no_mining_port}"));
+            return Decided::Ends(POOL_ADDRESS_REFUSED);
+        }
+        match pool_mine_place(&target, by, &*program.look_up) {
+            Ok(Some(where_it_is)) => voice.print(&where_it_is),
+            Ok(None) => {}
+            Err(no_node) => {
+                voice.print(&format!("🚨 {no_node}"));
+                return Decided::Ends(POOL_ADDRESS_REFUSED);
+            }
+        }
+        return Decided::Ends(run_node_miner(
+            program,
+            &chosen,
+            &PoolMine {
+                target: &target,
+                asked_by: by,
+                settings: &settings,
+                miner,
+                stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            },
+        ));
+    }
+    if let Some(asked) = pool_mine {
         let by = &asked.asked_by;
         if is_pool {
             return refuse(format!(
                 "--pool makes this node a pool, and {by} asks it to mine at another. Give one of the two"
+            ));
+        }
+        if work_server {
+            return refuse(format!(
+                "--work-server runs a node, and {by} asks it to mine at a pool. Give one of the two"
             ));
         }
         if seed_only {
@@ -467,17 +553,18 @@ pub fn decide(program: &Program) -> Decided {
             },
         ));
     }
-    // Private or public. A seed and a pool serve the network and are
-    // public unless told otherwise. A miner is private unless told
-    // otherwise: nobody needs to connect to it.
-    let private = match privacy_requested(args, seed_only || is_pool) {
+    // Private or public. A seed, a pool and a work-server node serve the
+    // network and are public unless told otherwise. A miner is private
+    // unless told otherwise: nobody needs to connect to it.
+    let private = match privacy_requested(args, seed_only || is_pool || work_server) {
         Ok(private) => private,
         Err(both) => return refuse(both.to_string()),
     };
     // A pool mines with other people's machines and not its own: its
     // blocks pay the pool's address, which is given on the command line.
+    // A work-server node pays each miner's own login address and needs none.
     let mut miner_address = pool.unwrap_or_default();
-    if !seed_only && !is_pool {
+    if !seed_only && !is_pool && !work_server {
         match resolve_miner_address(args, getenv, &settings) {
             Ok(resolved) => {
                 if let Some(said) = &resolved.said {
@@ -493,6 +580,7 @@ pub fn decide(program: &Program) -> Decided {
         anchor_awaited: anchor_trouble.is_some(),
         seed_only,
         is_pool,
+        work_server,
         private,
         miner_address,
         miner,
@@ -932,7 +1020,7 @@ pub fn start(program: &Arc<Program>, mut plan: Plan) -> Result<Arc<Running>, i32
         &joined::Chosen {
             listen_host: places.listen_host.clone(),
             private: plan.private,
-            serves: seed_only || plan.is_pool,
+            serves: seed_only || plan.is_pool || plan.work_server,
             connect: argument_value(&args, "--connect"),
             in_settings_file: plan.settings.listed_nodes.clone(),
             extra_sync_urls: places.extra_sync_urls.clone(),
@@ -961,7 +1049,9 @@ pub fn start(program: &Arc<Program>, mut plan: Plan) -> Result<Arc<Running>, i32
         Ordering::SeqCst,
     );
 
-    if seed_only {
+    if plan.work_server {
+        voice.log("⛏️ This node runs a work server without mining itself. External miners log in with their own CVN address.");
+    } else if seed_only {
         voice.log("🌱 This node does not mine. It keeps the chain, checks every block and passes blocks on.");
     } else if plan.is_pool {
         voice.log(&format!(
@@ -1304,7 +1394,9 @@ pub fn start(program: &Arc<Program>, mut plan: Plan) -> Result<Arc<Running>, i32
     }
 
     // On a RandomX network, also offer work to external mining software.
-    if seed_only {
+    if running.plan.work_server {
+        start_work_server_only(program, &running);
+    } else if seed_only {
         voice.announce("🌱 [SEED] Mining is switched off on this node (--no-mining). It keeps the chain, checks every block and passes blocks on.");
     } else if running.plan.is_pool {
         // A pool hands out work and checks it. It does not mine itself: a
@@ -1605,6 +1697,35 @@ pub fn warm_next_key(program: &Program, running: &Running) -> bool {
     }
 }
 
+/// Starts the work server without starting the built-in miner or the fast
+/// miner: external miners (or an external pool) connect and log in with
+/// their own CVN address, and no mining dataset is allocated on this node.
+fn start_work_server_only(program: &Arc<Program>, running: &Arc<Running>) {
+    let voice = Arc::clone(&program.voice);
+    let node = &running.node;
+    let plan = &running.plan;
+    let say = {
+        let voice = Arc::clone(&voice);
+        Box::new(move |said: WorkSaid| match &said {
+            WorkSaid::Announced(line) => voice.announce(line),
+            WorkSaid::Noted(line) => voice.log(line),
+            WorkSaid::Solved { .. } | WorkSaid::PoolFound { .. } => {
+                voice.list(said.printed(&voice.time_of_day()));
+            }
+        })
+    };
+    let server = WorkServer::new(
+        Arc::clone(&node.keeper),
+        Arc::clone(&running.switches),
+        "",
+        WorkSettings::default(),
+        say,
+    );
+    if let Some(address) = server.start(plan.chosen.places.stratum_port, &program.args) {
+        let _ = running.work_server.set(address);
+    }
+}
+
 /// Starts the work server, the fast miner if it was chosen and can run
 /// here, and the built-in miner, which stands by for as long as the fast
 /// miner is expected to do the mining (Go: `StartMiningWorkServer`,
@@ -1770,7 +1891,7 @@ pub fn window_round(program: &Program, running: &Running, readings: &mut Reading
     if tick.is_multiple_of(10) {
         voice.list(window::activity_line(
             &voice.time_of_day(),
-            plan.seed_only,
+            plan.seed_only || plan.work_server,
             pool.map(|(_, miners)| miners),
             &status,
             &window::format_hashrate(speeds.now, next_block_is_randomx),
@@ -1792,7 +1913,7 @@ pub fn window_round(program: &Program, running: &Running, readings: &mut Reading
         return;
     }
     let shown = Shown {
-        seed_only: plan.seed_only,
+        seed_only: plan.seed_only || plan.work_server,
         pool_miners: pool.map(|(_, miners)| miners),
         height,
         balance_units,

@@ -8,11 +8,11 @@
 //! (`runner.rs`) and reads as any program on this machine may
 //! (`figures.rs`).
 //!
-//! These are the first two steps of the mining app (planned 29 December
-//! 2026), on Windows: mining alone, and mining at a pool with the choice
-//! between the built-in miner and the fast one. The third is here too: a
-//! node elsewhere that its owner trusts is followed for the network's
-//! figures. Mining through such a node and a pool of one's own come after.
+//! These are the first four steps of the mining app (planned 29 December
+//! 2026), on Windows: mining alone, mining at a pool with the choice
+//! between the built-in miner and the fast one, following a trusted public
+//! node for the network's figures, and mining alone through a trusted
+//! public node to one's own address. A pool of one's own comes after.
 
 // A program with a window opens no terminal beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -119,8 +119,11 @@ pub struct Machine {
     /// Whether the node is being asked for its figures now.
     pub asking: AtomicBool,
     /// The pool this window's miner was last started at, or nothing if it
-    /// was started to mine alone.
+    /// was not started at a pool.
     pub at_pool: Mutex<String>,
+    /// The trusted node this window's miner was last started through, or
+    /// nothing if it was not started through one.
+    pub at_node: Mutex<String>,
     /// The node elsewhere that is followed, and its last word.
     pub following: Mutex<Following>,
     /// Holds writes to the window's settings file in order, so a start
@@ -143,6 +146,7 @@ pub fn saved(folder: &Path) -> Asked {
             address: text("address"),
             threads: threads.unwrap_or(0),
             pool: text("pool"),
+            trusted_node: text("trusted_node"),
             miner: text("miner"),
             fast_miner_path: text("fast_miner_path"),
         };
@@ -170,6 +174,7 @@ impl Machine {
             "address": saved.address,
             "threads": saved.threads,
             "pool": saved.pool,
+            "trusted_node": saved.trusted_node,
             "miner": saved.miner,
             "fast_miner_path": saved.fast_miner_path,
             "fast_miner_found": fast_miner_found,
@@ -220,6 +225,8 @@ impl Machine {
         self.runner.start(&program, folder, &args)?;
         *self.at_pool.lock().unwrap_or_else(PoisonError::into_inner) =
             asked.pool.trim().to_string();
+        *self.at_node.lock().unwrap_or_else(PoisonError::into_inner) =
+            asked.trusted_node.trim().to_string();
         // What was typed is kept only once it has started a miner.
         {
             let _kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -229,6 +236,7 @@ impl Machine {
                     "address": asked.address.trim(),
                     "threads": asked.threads,
                     "pool": asked.pool.trim(),
+                    "trusted_node": asked.trusted_node.trim(),
                     "miner": asked.miner.trim(),
                     "fast_miner_path": asked.fast_miner_path.trim(),
                 }),
@@ -373,8 +381,8 @@ impl Machine {
         let mut now = figures(&*self.ask, &self.ports, address);
         let (next, lines) = self.runner.lines_after(after);
         let running = self.runner.running();
-        // At a pool the miner runs no node: the screen is told the pool,
-        // and has the miner's own lines for the rest.
+        // At a pool or through a trusted node the miner runs no node: the
+        // screen is told which, and has the miner's own lines for the rest.
         let pool = if running {
             self.at_pool
                 .lock()
@@ -383,8 +391,17 @@ impl Machine {
         } else {
             String::new()
         };
+        let trusted_node = if running {
+            self.at_node
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        } else {
+            String::new()
+        };
         now["running"] = json!(running);
         now["pool"] = json!(pool);
+        now["trusted_node"] = json!(trusted_node);
         now["followed"] = self.followed_now(follow);
         now["next"] = json!(next);
         now["lines"] = json!(lines);
@@ -414,6 +431,7 @@ async fn start_miner(
     address: String,
     threads: u32,
     pool: String,
+    trusted_node: String,
     miner: String,
     fast_miner_path: String,
 ) -> Result<(), String> {
@@ -421,6 +439,7 @@ async fn start_miner(
         address,
         threads,
         pool,
+        trusted_node,
         miner,
         fast_miner_path,
     };
@@ -522,6 +541,7 @@ fn main() {
         cores: std::thread::available_parallelism().map_or(1, usize::from),
         asking: AtomicBool::new(false),
         at_pool: Mutex::default(),
+        at_node: Mutex::default(),
         following: Mutex::default(),
         kept: Mutex::default(),
     });

@@ -908,6 +908,34 @@ pub fn pool_pay_requested(args: &[String]) -> bool {
     has_argument(args, "--pool-pay")
 }
 
+/// Whether the node was asked to open its work server without running the
+/// built-in miner: external miners (or an external pool) connect and log
+/// in with their own CVN address, and the node keeps no mining dataset of
+/// its own.
+pub fn work_server_requested(args: &[String]) -> bool {
+    has_argument(args, "--work-server")
+}
+
+/// Whether this machine was asked to mine alone through a trusted public
+/// node (`--node-mine HOST`), with no local node and no local chain.
+pub fn node_mine_requested(args: &[String]) -> Option<PoolMineAsked> {
+    let (mut given, mut on_command_line) = (String::new(), false);
+    for (place, arg) in args.iter().enumerate() {
+        if arg == "--node-mine" {
+            (on_command_line, given) = (true, String::new());
+            if place + 1 < args.len() && !args[place + 1].starts_with("--") {
+                given = args[place + 1].clone();
+            }
+        } else if let Some(rest) = arg.strip_prefix("--node-mine=") {
+            (on_command_line, given) = (true, rest.to_string());
+        }
+    }
+    on_command_line.then(|| PoolMineAsked {
+        asked_by: "--node-mine".to_string(),
+        given,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Backups
 // ---------------------------------------------------------------------------

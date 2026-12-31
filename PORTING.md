@@ -4823,6 +4823,33 @@ on that it did not answer. Not seen: a followed node's figures over TLS
 for the window's own network, as a miner of the CVN Testnet runs on the
 machine the trial was made on.
 
+### The miner in a window: step 4, mining through a trusted public node
+
+On Nikola's word of 1 January 2027, in `cvn-node` and `miner-window`:
+
+- **A node can open its work server without running the built-in miner**
+  (`--work-server` in `cvn-node`). It keeps the chain, serves the
+  network, needs no `--miner-address`, and allocates no mining dataset.
+  External miners (or an external pool on the same machine) log in with
+  their own CVN address, and every block they find pays that address
+  directly (`WorkServer` already paid each caller's login address). With
+  `--mining-listen`, a public node can offer solo work to trusted miners
+  elsewhere.
+- **Mining alone through a trusted public node** (`--node-mine HOST` in
+  `cvn-node`). Runs the fast miner against the trusted node's work
+  server with no local node and no local chain, checks `/network` to
+  refuse a node on another network, and pays the miner's own address
+  directly.
+- **In the miner's window** (`miner-window`): "Where to mine" now has a
+  third choice, "Through a trusted node", which saves `trusted_node` in
+  `miner_window.json`, requires the fast miner, and passes
+  `--node-mine=HOST` to `cvn_miner`.
+
+How it was checked: 26 tests of `cvn-miner-window` plus new unit tests
+in `cvn-node` (`pool_mine`) covering `--work-server`, `--node-mine`,
+`/network` checks, and the node-miner report line. Not yet tried live
+against a public node.
+
 ### The wallet: odd things settled on 6 December 2026
 
 Nikola was asked about numbers 110, 111 and 113 of `PARITY.md`, and said

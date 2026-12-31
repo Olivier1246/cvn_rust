@@ -10,8 +10,9 @@
 //!
 //! These are the first two steps of the mining app (planned 29 December
 //! 2026), on Windows: mining alone, and mining at a pool with the choice
-//! between the built-in miner and the fast one. A trusted node and a pool
-//! of one's own come after them.
+//! between the built-in miner and the fast one. The third is here too: a
+//! node elsewhere that its owner trusts is followed for the network's
+//! figures. Mining through such a node and a pool of one's own come after.
 
 // A program with a window opens no terminal beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -24,13 +25,14 @@ mod wiring;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use cvn_node::start::chosen::{fast_miner_unpacked, requested_network_name};
 use cvn_node::start::places::select_network;
 use serde_json::{Value, json};
 use tauri::{Manager, State};
 
-use figures::{Ask, OverHttp, Ports, figures};
+use figures::{Ask, OverHttp, Ports, figures, follow_url, followed};
 use runner::{Asked, Runner, command_line, find_miner, program_name};
 
 /// The window's own settings, in the folder it was started in: the
@@ -48,6 +50,53 @@ pub const STILL_ASKING: &str =
 /// What is said to someone who starts a miner while one runs here that
 /// this window did not start.
 pub const ONE_RUNS_HERE: &str = "A miner is already running on this machine, started outside this window. Its figures are shown here. Stop it where it was started before starting one here.";
+
+/// How long passes between two askings of a node that is followed: its
+/// figures change with a block, every 45 seconds or so, and it is someone
+/// else's machine.
+pub const FOLLOW_EVERY: Duration = Duration::from_secs(15);
+
+/// What is known of the node that is followed.
+#[derive(Default)]
+pub struct Following {
+    /// When it was last asked, which node, and of which address.
+    asked: Option<(Instant, String, String)>,
+    /// Counted up each time what is asked changes or is cleared, so an
+    /// older asking that finishes late never overwrites a newer one.
+    turn: u64,
+    /// What a node last said, and which node that was.
+    told: Option<(String, Value)>,
+}
+
+/// Puts what is to be kept into the window's settings file beside what
+/// is there, and writes the file only where that changes it.
+fn keep(folder: &Path, changes: Value) {
+    let path = folder.join(SETTINGS_FILE);
+    let before: Option<Value> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let mut kept = match &before {
+        Some(Value::Object(_)) => before.clone().expect("matched"),
+        _ => json!({}),
+    };
+    if let (Some(kept), Some(changes)) = (kept.as_object_mut(), changes.as_object()) {
+        for (name, value) in changes {
+            kept.insert(name.clone(), value.clone());
+        }
+    }
+    if before.as_ref() != Some(&kept) {
+        let _ = std::fs::write(path, format!("{kept:#}\n"));
+    }
+}
+
+/// The node last followed from this folder, if one was.
+fn saved_follow(folder: &Path) -> String {
+    std::fs::read(folder.join(SETTINGS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|own| own["follow"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
 
 /// What the window works with.
 pub struct Machine {
@@ -72,6 +121,11 @@ pub struct Machine {
     /// The pool this window's miner was last started at, or nothing if it
     /// was started to mine alone.
     pub at_pool: Mutex<String>,
+    /// The node elsewhere that is followed, and its last word.
+    pub following: Mutex<Following>,
+    /// Holds writes to the window's settings file in order, so a start
+    /// and a followed node's answer do not overwrite each other.
+    pub kept: Mutex<()>,
 }
 
 /// What was last asked for here: the window's own settings first, and
@@ -119,6 +173,7 @@ impl Machine {
             "miner": saved.miner,
             "fast_miner_path": saved.fast_miner_path,
             "fast_miner_found": fast_miner_found,
+            "follow": saved_follow(&self.started_in),
             "cores": self.cores,
             "network": self.network,
             "problem": self.problem,
@@ -166,20 +221,155 @@ impl Machine {
         *self.at_pool.lock().unwrap_or_else(PoisonError::into_inner) =
             asked.pool.trim().to_string();
         // What was typed is kept only once it has started a miner.
-        let kept = json!({
-            "address": asked.address.trim(),
-            "threads": asked.threads,
-            "pool": asked.pool.trim(),
-            "miner": asked.miner.trim(),
-            "fast_miner_path": asked.fast_miner_path.trim(),
-        });
-        let _ = std::fs::write(self.started_in.join(SETTINGS_FILE), format!("{kept:#}\n"));
+        {
+            let _kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            keep(
+                &self.started_in,
+                json!({
+                    "address": asked.address.trim(),
+                    "threads": asked.threads,
+                    "pool": asked.pool.trim(),
+                    "miner": asked.miner.trim(),
+                    "fast_miner_path": asked.fast_miner_path.trim(),
+                }),
+            );
+        }
         Ok(())
     }
 
+    /// Clears a saved node to follow from the window's settings file,
+    /// without making a settings file where none exists.
+    fn clear_saved_follow(&self) {
+        let _kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let still_cleared = self
+            .following
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
+            .is_none();
+        if still_cleared && !saved_follow(&self.started_in).is_empty() {
+            keep(&self.started_in, json!({ "follow": "" }));
+        }
+    }
+
+    /// Whether the node to follow is to be asked now: it is one, and it
+    /// was not asked, of this address, within the time between askings.
+    /// Saying yes notes the asking and gives its turn, so that it is
+    /// begun once and an older asking cannot overwrite it. Clearing the
+    /// field forgets any older asking and clears the saved node too.
+    pub fn follow_due(&self, follow: &str, address: &str, at: Instant) -> Option<u64> {
+        let (follow, address) = (follow.trim(), address.trim());
+        if follow.is_empty() {
+            {
+                let mut following = self
+                    .following
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if following.asked.is_some() || following.told.is_some() {
+                    following.asked = None;
+                    following.told = None;
+                    following.turn += 1;
+                }
+            }
+            self.clear_saved_follow();
+            return None;
+        }
+        if follow_url(follow).is_err() {
+            let mut following = self
+                .following
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if following.asked.is_some() || following.told.is_some() {
+                following.asked = None;
+                following.told = None;
+                following.turn += 1;
+            }
+            return None;
+        }
+        let mut following = self
+            .following
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let due = match &following.asked {
+            Some((when, of, about)) => {
+                of != follow
+                    || about != address
+                    || at.saturating_duration_since(*when) >= FOLLOW_EVERY
+            }
+            None => true,
+        };
+        if due {
+            following.turn += 1;
+            following.asked = Some((at, follow.to_string(), address.to_string()));
+            Some(following.turn)
+        } else {
+            None
+        }
+    }
+
+    /// Asks the node to follow and keeps its word for the screen, if no
+    /// newer asking or clearing has taken its place meanwhile. A node
+    /// that answered for this network is kept for the next time.
+    pub fn ask_followed(&self, follow: &str, address: &str, turn: u64) {
+        let follow = follow.trim();
+        let Ok(base) = follow_url(follow) else {
+            return;
+        };
+        let told = followed(&*self.ask, &base, &self.network, address);
+        let good = told["answered"] == true && told["problem"].is_null();
+        {
+            let mut following = self
+                .following
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if following.turn != turn {
+                return;
+            }
+            following.told = Some((follow.to_string(), told));
+        }
+        if good {
+            let _kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let still_current = self
+                .following
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .turn
+                == turn;
+            if still_current {
+                keep(&self.started_in, json!({ "follow": follow }));
+            }
+        }
+    }
+
+    /// What the screen is told of the node to follow: nothing where none
+    /// is named, why where what is named is no node's address, that node's
+    /// last word, or that it is being asked.
+    fn followed_now(&self, follow: &str) -> Value {
+        let follow = follow.trim();
+        if follow.is_empty() {
+            return Value::Null;
+        }
+        if let Err(why) = follow_url(follow) {
+            return json!({ "of": follow, "problem": why });
+        }
+        let following = self
+            .following
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match &following.told {
+            Some((of, told)) if of == follow => {
+                let mut told = told.clone();
+                told["of"] = json!(follow);
+                told
+            }
+            _ => json!({ "of": follow, "asking": true }),
+        }
+    }
+
     /// How things stand now: whether this window's miner runs, the node's
-    /// figures, and the miner's lines numbered `after` and later.
-    pub fn now(&self, address: &str, after: u64) -> Value {
+    /// figures, what the node that is followed last said, and the miner's
+    /// lines numbered `after` and later.
+    pub fn now(&self, address: &str, follow: &str, after: u64) -> Value {
         let mut now = figures(&*self.ask, &self.ports, address);
         let (next, lines) = self.runner.lines_after(after);
         let running = self.runner.running();
@@ -195,6 +385,7 @@ impl Machine {
         };
         now["running"] = json!(running);
         now["pool"] = json!(pool);
+        now["followed"] = self.followed_now(follow);
         now["next"] = json!(next);
         now["lines"] = json!(lines);
         now
@@ -247,13 +438,20 @@ async fn stop_miner(machine: State<'_, Arc<Machine>>) -> Result<bool, String> {
 async fn miner_now(
     machine: State<'_, Arc<Machine>>,
     address: String,
+    follow: String,
     after: u64,
 ) -> Result<String, String> {
+    // A node elsewhere is asked beside this, never in its way: the
+    // screen has its last word meanwhile.
+    if let Some(turn) = machine.follow_due(&follow, &address, Instant::now()) {
+        let (machine, follow, address) = (Arc::clone(&machine), follow.clone(), address.clone());
+        tauri::async_runtime::spawn_blocking(move || machine.ask_followed(&follow, &address, turn));
+    }
     answered(&machine, move |machine| {
         if machine.asking.swap(true, Ordering::SeqCst) {
             return Err(STILL_ASKING.to_string());
         }
-        let now = machine.now(&address, after).to_string();
+        let now = machine.now(&address, &follow, after).to_string();
         machine.asking.store(false, Ordering::SeqCst);
         Ok(now)
     })
@@ -324,6 +522,8 @@ fn main() {
         cores: std::thread::available_parallelism().map_or(1, usize::from),
         asking: AtomicBool::new(false),
         at_pool: Mutex::default(),
+        following: Mutex::default(),
+        kept: Mutex::default(),
     });
     if let Err(why) = wired(tauri::Builder::default(), machine).run(tauri::generate_context!()) {
         eprintln!("The miner's window could not be opened: {why}");

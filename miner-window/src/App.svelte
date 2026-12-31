@@ -15,6 +15,8 @@
 	let pool = $state('');
 	let miner = $state('');
 	let fastMinerPath = $state('');
+	// A node elsewhere that is trusted, followed for the network's figures.
+	let follow = $state('');
 	let now = $state(null);
 	let lines = $state([]);
 	let refusal = $state('');
@@ -49,6 +51,24 @@
 		return { words: `${now.state || 'Waiting'}${whose}`, kind: 'wait' };
 	});
 	// A miner this window did not start can be watched and not stopped here.
+	// What a followed node said, where it answered for this network.
+	let told = $derived(now && now.followed && now.followed.answered && !now.followed.problem ? now.followed : null);
+	// The network's figures: this machine's own node's first, and with no
+	// node here the followed node's, said to be its word.
+	let net = $derived.by(() => {
+		if (now && now.node) return { from: '', height: now.height, difficulty: now.difficulty, speed: now.network_speed };
+		if (told) return { from: `As ${told.of} says`, height: told.height, difficulty: told.difficulty, speed: told.network_speed };
+		return null;
+	});
+	let balance = $derived.by(() => {
+		if (now && now.node) {
+			return now.balance !== null && now.balance !== undefined ? { amount: now.balance, from: "As this machine's node counts it" } : null;
+		}
+		if (told && told.balance !== null && told.balance !== undefined && told.balance_of === address.trim()) {
+			return { amount: told.balance, from: `As ${told.of} says` };
+		}
+		return null;
+	});
 	let outside = $derived(Boolean(now && now.node && !now.running));
 	// While a miner runs, of this window or not, nothing is chosen anew.
 	let fixed = $derived(Boolean(now && (now.running || now.node)));
@@ -59,7 +79,7 @@
 
 	async function ask() {
 		try {
-			const answer = JSON.parse(await MinerNow(address, next));
+			const answer = JSON.parse(await MinerNow(address, follow, next));
 			if (answer.lines.length > 0) {
 				const stick = logBox && logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
 				lines = [...lines, ...answer.lines].slice(-KEPT);
@@ -107,7 +127,10 @@
 	}
 
 	onMount(() => {
+		let again;
+		let gone = false;
 		WindowSettings().then((text) => {
+			if (gone) return;
 			settings = JSON.parse(text);
 			address = settings.address;
 			threads = settings.threads;
@@ -115,10 +138,14 @@
 			where = settings.pool ? 'pool' : 'alone';
 			miner = settings.miner;
 			fastMinerPath = settings.fast_miner_path;
+			follow = settings.follow;
+			ask();
+			again = setInterval(ask, 1500);
 		});
-		ask();
-		const again = setInterval(ask, 1500);
-		return () => clearInterval(again);
+		return () => {
+			gone = true;
+			clearInterval(again);
+		};
 	});
 </script>
 
@@ -204,6 +231,20 @@
 		{/if}
 	</section>
 
+	<section class="card">
+		<label for="follow">A node to follow, if you trust one</label>
+		<input id="follow" type="text" spellcheck="false" autocomplete="off" placeholder="Empty: no node elsewhere is asked"
+			bind:value={follow} />
+		<p class="quiet">The name of a public node's machine. While no node runs on this machine, the height, the difficulty, the network's speed and your balance are shown as that node says them: its word, not this machine's own checking. It is asked four times a minute, and it sees which address you ask about.</p>
+		{#if now && now.followed && now.followed.problem}
+			<p class="notice bad" role="alert">{now.followed.problem}</p>
+		{:else if now && now.followed && now.followed.answered === false}
+			<p class="notice bad">{now.followed.of} did not answer as a node does.</p>
+		{:else if told && now.node}
+			<p class="notice">A node runs on this machine, so its own figures are shown and not those of {told.of}.</p>
+		{/if}
+	</section>
+
 	<section class="tiles" aria-live="polite">
 		<div class="tile wide">
 			<small>State</small>
@@ -217,20 +258,25 @@
 		</div>
 		<div class="tile">
 			<small>Balance</small>
-			<strong>{now && now.node && now.balance !== null && now.balance !== undefined ? `${now.balance} CVN` : '—'}</strong>
-			<span class="quiet">{now && now.running && now.pool ? 'The pool keeps the account: the lines below say what it owes' : "As this machine's node counts it"}</span>
+			<strong>{balance ? `${balance.amount} CVN` : '—'}</strong>
+			<span class="quiet">{now && now.running && now.pool && !balance
+				? 'The pool keeps the account: the lines below say what it owes'
+				: balance ? balance.from : "As this machine's node counts it"}</span>
 		</div>
 		<div class="tile">
 			<small>Block height</small>
-			<strong>{now && now.node ? count(now.height) : '—'}</strong>
+			<strong>{net ? count(net.height) : '—'}</strong>
+			{#if net && net.from}<span class="quiet">{net.from}</span>{/if}
 		</div>
 		<div class="tile">
 			<small>Network difficulty</small>
-			<strong>{now && now.node ? count(now.difficulty) : '—'}</strong>
+			<strong>{net ? count(net.difficulty) : '—'}</strong>
+			{#if net && net.from}<span class="quiet">{net.from}</span>{/if}
 		</div>
 		<div class="tile">
 			<small>Network speed</small>
-			<strong>{now && now.node ? speed(now.network_speed) : '—'}</strong>
+			<strong>{net ? speed(net.speed) : '—'}</strong>
+			{#if net && net.from}<span class="quiet">{net.from}</span>{/if}
 		</div>
 	</section>
 

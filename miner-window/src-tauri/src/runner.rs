@@ -79,10 +79,11 @@ const SET_HERE: [&str; 5] = [
     "--xmrig-path",
 ];
 
-/// Whether what was typed can be the address of a pool: a name or a
-/// number of a machine, with a port or without. Nothing else is passed on,
-/// so that nothing typed in that field is read as an option.
-fn looks_like_a_pool(pool: &str) -> bool {
+/// Whether what was typed can be the address of a machine, as a pool's or
+/// a node's is: a name or a number, with a port or without. Nothing else
+/// is passed on or asked, so that nothing typed in such a field is read as
+/// an option, or as a page of the window's choosing.
+pub fn looks_like_a_machine(pool: &str) -> bool {
     let first = pool.chars().next();
     !pool.is_empty()
         && pool.len() <= 255
@@ -127,7 +128,7 @@ pub fn command_line(passed_on: &[String], asked: &Asked) -> Result<Vec<String>, 
         }
     }
     let pool = asked.pool.trim();
-    if !pool.is_empty() && !looks_like_a_pool(pool) {
+    if !pool.is_empty() && !looks_like_a_machine(pool) {
         return Err(format!(
             "{pool} is not a pool's address. Give the name or the number of the pool's machine, such as pool.example or pool.example:18083, with nothing before or after it."
         ));

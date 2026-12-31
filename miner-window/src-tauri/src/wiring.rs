@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use cvn_core::hash::sha256_hex;
 use cvn_node::start::chosen::fast_miner_file_name;
@@ -17,9 +18,9 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
 use tauri::webview::InvokeRequest;
 
-use crate::figures::{Ask, Ports, figures};
+use crate::figures::{Ask, Ports, figures, follow_url, followed};
 use crate::runner::{Asked, Runner, program_name};
-use crate::{Machine, ONE_RUNS_HERE, SETTINGS_FILE, saved, wired};
+use crate::{FOLLOW_EVERY, Machine, ONE_RUNS_HERE, SETTINGS_FILE, saved, wired};
 
 const ADDRESS: &str = "CVN_9444629fa0d3dcbb27dbbcbbebfd91f626984ca86cd1fbf0";
 const OTHER: &str = "CVN_d825a8cb9f4dc2e5def88ac1ae0250484f43df09fa068441";
@@ -173,6 +174,8 @@ fn machine_in(folder: &std::path::Path, node: Arc<StandIn>) -> Arc<Machine> {
         cores: 8,
         asking: AtomicBool::new(false),
         at_pool: Default::default(),
+        following: Default::default(),
+        kept: Default::default(),
     })
 }
 
@@ -254,9 +257,227 @@ fn nothing_is_started_without_the_miner_or_beside_one_that_runs_here() {
     );
 }
 
+/// The screen asks every second or so, and waits for each answer: with
+/// no node on this machine the answer that there is none must come at
+/// once, or the miner's lines and a followed node's figures come late.
+#[test]
+fn that_no_node_runs_here_is_known_at_once() {
+    // A port nothing listens on: one that was just given back.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let ports = Ports {
+        status: port,
+        pages: port,
+    };
+    let begun = Instant::now();
+    assert_eq!(
+        figures(&crate::figures::OverHttp, &ports, ""),
+        json!({ "node": false })
+    );
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(1), "it took {took:?}");
+}
+
+const SEED: &str = "https://seed.example";
+const SEEDS_NETWORK: (&str, &str) = (
+    "https://seed.example/network",
+    r#"{"network":"cvn_testnet","height":1997,"difficulty":1024067,"hashrate":22626,"average_block_seconds":45.5}"#,
+);
+const SEEDS_BALANCE: (&str, &str) = (
+    "https://seed.example/audit?address=CVN_9444629fa0d3dcbb27dbbcbbebfd91f626984ca86cd1fbf0",
+    r#"{"balance":68450,"balance_units":6845000000000,"exists":true}"#,
+);
+
+#[test]
+fn a_node_to_follow_is_a_machines_name_and_nothing_more() {
+    // A name alone is asked over TLS; with a port it is a node's own
+    // port, which speaks plainly; and a whole address is taken as given.
+    for (typed, asked) in [
+        ("seed.example", "https://seed.example"),
+        (" 207.148.67.11:18081 ", "http://207.148.67.11:18081"),
+        ("https://seed.example/", "https://seed.example"),
+        ("http://seed.example:18081", "http://seed.example:18081"),
+        ("HTTPS://Seed.Example", "https://Seed.Example"),
+    ] {
+        assert_eq!(follow_url(typed).as_deref(), Ok(asked), "{typed}");
+    }
+    for odd in [
+        "seed.example/network",
+        "https://seed.example/x?y=1",
+        "ftp://seed.example",
+        "--network",
+        "seed example",
+        "someone@seed.example",
+        "https://",
+    ] {
+        let refused = follow_url(odd).unwrap_err();
+        assert!(
+            refused.contains("is not a node's address"),
+            "{odd}: {refused}"
+        );
+    }
+}
+
+#[test]
+fn a_followed_nodes_figures_are_its_own_word_for_the_windows_network() {
+    let node = StandIn::with(&[SEEDS_NETWORK, SEEDS_BALANCE]);
+    let told = followed(&*node, SEED, "cvn_testnet", ADDRESS);
+    assert_eq!(told["answered"], true);
+    assert_eq!(told["problem"], Value::Null);
+    assert_eq!(told["height"], 1997);
+    assert_eq!(told["difficulty"], 1024067);
+    assert_eq!(told["network_speed"], 22626);
+    assert_eq!(told["balance"], "68450");
+    assert_eq!(told["balance_of"], ADDRESS);
+
+    // What is no address is not sent to the node, and no balance is shown.
+    let node = StandIn::with(&[SEEDS_NETWORK]);
+    let told = followed(&*node, SEED, "cvn_testnet", "CVN_nothing <script>");
+    assert_eq!(told["height"], 1997);
+    assert_eq!(told["balance"], Value::Null);
+    assert_eq!(
+        *node.asked.lock().unwrap(),
+        ["https://seed.example/network"]
+    );
+
+    // A node of another network is said to be one, its figures are not
+    // shown, and it is asked for nothing more.
+    let node = StandIn::with(&[SEEDS_NETWORK, SEEDS_BALANCE]);
+    let told = followed(&*node, SEED, "devnet", ADDRESS);
+    assert_eq!(told["answered"], true);
+    let problem = told["problem"].as_str().expect("a problem");
+    assert!(
+        problem.contains("cvn_testnet") && problem.contains("devnet"),
+        "{problem}"
+    );
+    assert_eq!(told["height"], Value::Null);
+    assert_eq!(told["balance"], Value::Null);
+    assert_eq!(node.asked.lock().unwrap().len(), 1);
+
+    // A node that does not answer, or answers with what is no page of a
+    // node, is said not to have answered.
+    let silent = followed(&*StandIn::with(&[]), SEED, "cvn_testnet", ADDRESS);
+    assert_eq!(silent, json!({ "answered": false }));
+    let other = StandIn::with(&[("https://seed.example/network", "<html>hello</html>")]);
+    assert_eq!(
+        followed(&*other, SEED, "cvn_testnet", ADDRESS),
+        json!({ "answered": false })
+    );
+}
+
+#[test]
+fn a_followed_node_is_asked_seldom_and_its_last_word_is_shown() {
+    let folder = tempfile::tempdir().unwrap();
+    let node = StandIn::with(&[SEEDS_NETWORK, SEEDS_BALANCE]);
+    let machine = machine_in(folder.path(), Arc::clone(&node));
+    let start = Instant::now();
+
+    // Nothing to follow: nothing is due, and the screen is told nothing.
+    assert!(machine.follow_due("", ADDRESS, start).is_none());
+    assert!(!folder.path().join(SETTINGS_FILE).exists());
+    assert_eq!(machine.now(ADDRESS, "", 0)["followed"], Value::Null);
+    // What is no node's address is never asked, and the screen is told why.
+    assert!(
+        machine
+            .follow_due("seed.example/x", ADDRESS, start)
+            .is_none()
+    );
+    let problem = machine.now(ADDRESS, "seed.example/x", 0)["followed"]["problem"].clone();
+    assert!(
+        problem
+            .as_str()
+            .unwrap()
+            .contains("is not a node's address"),
+        "{problem}"
+    );
+
+    // Due once, and not again until the time between askings has passed.
+    let first = machine.follow_due("seed.example", ADDRESS, start).unwrap();
+    assert!(
+        machine
+            .follow_due("seed.example", ADDRESS, start + Duration::from_secs(1))
+            .is_none()
+    );
+    // Before the answer has come the screen is told it is being asked.
+    assert_eq!(
+        machine.now(ADDRESS, "seed.example", 0)["followed"],
+        json!({ "of": "seed.example", "asking": true })
+    );
+    machine.ask_followed("seed.example", ADDRESS, first);
+    let told = machine.now(ADDRESS, "seed.example", 0)["followed"].clone();
+    assert_eq!(told["of"], "seed.example");
+    assert_eq!(told["height"], 1997);
+    assert_eq!(told["balance"], "68450");
+    assert!(
+        machine
+            .follow_due("seed.example", ADDRESS, start + FOLLOW_EVERY)
+            .is_some()
+    );
+    // Another node, or another address, is asked at once, and the first
+    // node's word is not shown as the second's.
+    assert!(
+        machine
+            .follow_due("other.example", ADDRESS, start + FOLLOW_EVERY)
+            .is_some()
+    );
+    assert_eq!(
+        machine.now(ADDRESS, "other.example", 0)["followed"],
+        json!({ "of": "other.example", "asking": true })
+    );
+
+    // A node that answered is kept for the next time, beside what a
+    // start kept, and a start keeps it in turn.
+    assert_eq!(machine.settings()["follow"], "seed.example");
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join(SETTINGS_FILE))
+            .unwrap()
+            .matches("seed.example")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_older_asking_never_overwrites_a_newer_one_and_clearing_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let node = StandIn::with(&[SEEDS_NETWORK, SEEDS_BALANCE]);
+    let machine = machine_in(folder.path(), Arc::clone(&node));
+    let start = Instant::now();
+
+    // A half-typed name is asked first, then the real node is typed and
+    // answers before the older asking finishes.
+    let older = machine.follow_due("seed", ADDRESS, start).unwrap();
+    let newer = machine.follow_due("seed.example", ADDRESS, start).unwrap();
+    machine.ask_followed("seed.example", ADDRESS, newer);
+    machine.ask_followed("seed", ADDRESS, older);
+    let told = machine.now(ADDRESS, "seed.example", 0)["followed"].clone();
+    assert_eq!(told["of"], "seed.example");
+    assert_eq!(told["height"], 1997);
+    assert_eq!(machine.settings()["follow"], "seed.example");
+
+    // Clearing the field while an asking is in flight clears what was
+    // saved, and the late answer does not put the old node back.
+    let pending = machine
+        .follow_due("seed.example", ADDRESS, start + FOLLOW_EVERY)
+        .unwrap();
+    assert!(
+        machine
+            .follow_due("", ADDRESS, start + FOLLOW_EVERY)
+            .is_none()
+    );
+    assert_eq!(machine.settings()["follow"], "");
+    assert_eq!(machine.now(ADDRESS, "", 0)["followed"], Value::Null);
+    machine.ask_followed("seed.example", ADDRESS, pending);
+    assert_eq!(machine.settings()["follow"], "");
+    assert_eq!(machine.now(ADDRESS, "", 0)["followed"], Value::Null);
+}
+
 /// The pool the screen is told this window's miner mines at.
 fn now_pool(machine: &Machine) -> String {
-    machine.now("", 0)["pool"]
+    machine.now("", "", 0)["pool"]
         .as_str()
         .unwrap_or("?")
         .to_string()
@@ -301,7 +522,7 @@ const CALLS: [(&str, &str, &[&str]); 4] = [
         &["address", "threads", "pool", "miner", "fastMinerPath"],
     ),
     ("StopMiner", "stop_miner", &[]),
-    ("MinerNow", "miner_now", &["address", "after"]),
+    ("MinerNow", "miner_now", &["address", "follow", "after"]),
 ];
 
 fn read_beside(relative: &str) -> String {
@@ -375,15 +596,28 @@ fn the_four_commands_answer_through_the_window() {
     assert_eq!(settings["miner_found"], false);
     assert_eq!(settings["address"], "");
     assert_eq!(settings["pool"], "");
+    assert_eq!(settings["follow"], "");
     assert_eq!(settings["miner"], "");
     assert_eq!(settings["fast_miner_found"], false);
 
-    let now = text(call("miner_now", json!({ "address": "", "after": 0 })).expect("now"));
+    let now = text(
+        call(
+            "miner_now",
+            json!({ "address": "", "follow": "", "after": 0 }),
+        )
+        .expect("now"),
+    );
     assert_eq!(now["running"], false);
     assert_eq!(now["speed"], 15230);
     assert_eq!(now["lines"], json!(["a line the miner said"]));
     assert_eq!(now["next"], 1);
-    let later = text(call("miner_now", json!({ "address": "", "after": 1 })).expect("now"));
+    let later = text(
+        call(
+            "miner_now",
+            json!({ "address": "", "follow": "", "after": 1 }),
+        )
+        .expect("now"),
+    );
     assert_eq!(later["lines"], json!([]));
 
     // A refusal comes back as the command's fault, in the window's words.

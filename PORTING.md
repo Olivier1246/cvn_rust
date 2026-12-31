@@ -4777,6 +4777,52 @@ on a live network: the built-in and the fast miner chosen for mining
 alone. The tests and the code were written together, so the new tests
 were not first seen to fail.
 
+### The miner in a window: step 3, following a node that is trusted
+
+On Nikola's word of 30 December 2026, in the same program and with no
+change to `cvn_miner`:
+
+- **A node elsewhere can be followed.** The screen has a field for the
+  name of a public node's machine. While no node runs on this machine,
+  the height, the difficulty, the network's speed and the balance of the
+  address in the window are shown as that node says them, each marked
+  "As NAME says". A node on this machine comes first: its own figures
+  are shown and the followed node's are not.
+- **Only a machine is named** (`follow_url`): a name alone is asked over
+  TLS, a name with a port plainly, and an address that begins `http://`
+  or `https://` is taken at its word. A page, a question, or a name to
+  sign in with is refused in the window's words.
+- **Its pages are `/network` and `/audit`** (`followed`), asked where the
+  node is and nowhere it points to, at most once in 15 seconds and beside
+  the screen's own asking, never in its way. Only what is a CVN address is
+  sent to it. The screen says that the node sees which address is asked
+  about.
+- **A node of another network** than the window's is said to be one; none
+  of its figures is shown and it is asked for no balance. A node that
+  does not answer as a node does is said not to have.
+- A node that answered for this network is kept in `miner_window.json`,
+  beside what a start keeps there, and clearing the field clears it
+  again. Each asking has a turn of its own, so an older asking that
+  finishes late never overwrites a newer node's figures or puts a
+  cleared node back.
+- **That no node runs on this machine is now known at once.** Until this
+  step each asking of the screen waited the whole three seconds for a
+  node that was not there, so the miner's lines and every figure came
+  late; a port of this machine is now tried for a fifth of a second
+  first (`listened_on`), and an asking takes under half a second.
+
+How it was checked: 25 tests of the window (24 written before the code
+and seen to fail, plus one holding late answers and clearing the
+followed node). On 30 December 2026 the built window, started for the
+development network on Windows, followed a seed of that network by its
+number and port and showed its height, difficulty, network speed and a
+balance about three seconds after the name was typed; said of a seed of
+the CVN Testnet, reached by name over TLS, that it is on `cvn_testnet`;
+refused a name with a page after it; and said of a port nothing listens
+on that it did not answer. Not seen: a followed node's figures over TLS
+for the window's own network, as a miner of the CVN Testnet runs on the
+machine the trial was made on.
+
 ### The wallet: odd things settled on 6 December 2026
 
 Nikola was asked about numbers 110, 111 and 113 of `PARITY.md`, and said

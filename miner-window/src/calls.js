@@ -14,6 +14,6 @@ export function StopMiner() {
   return invoke('stop_miner');
 }
 
-export function MinerNow(address, after) {
-  return invoke('miner_now', { address, after });
+export function MinerNow(address, follow, after) {
+  return invoke('miner_now', { address, follow, after });
 }

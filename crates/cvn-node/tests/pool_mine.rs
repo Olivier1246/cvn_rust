@@ -887,3 +887,21 @@ fn trusted_node_options_and_network_page_checks() {
         "{line}"
     );
 }
+
+#[test]
+fn pool_fee_option_is_parsed_and_bounded() {
+    use cvn_node::start::chosen::pool_fee_requested;
+    let args = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(pool_fee_requested(&args(&[])), Ok(None));
+    assert_eq!(pool_fee_requested(&args(&["--pool-fee", "0"])), Ok(Some(0)));
+    assert_eq!(pool_fee_requested(&args(&["--pool-fee", "2"])), Ok(Some(2)));
+    assert_eq!(pool_fee_requested(&args(&["--pool-fee=15"])), Ok(Some(15)));
+    assert_eq!(
+        pool_fee_requested(&args(&["--pool-fee", "100"])),
+        Ok(Some(100))
+    );
+    assert!(pool_fee_requested(&args(&["--pool-fee", "101"])).is_err());
+    assert!(pool_fee_requested(&args(&["--pool-fee", "-1"])).is_err());
+    assert!(pool_fee_requested(&args(&["--pool-fee", "1.5"])).is_err());
+    assert!(pool_fee_requested(&args(&["--pool-fee"])).is_err());
+}

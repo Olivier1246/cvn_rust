@@ -102,6 +102,8 @@ pub struct PoolShown {
     /// [`WorkServer::miners_working`]: crate::work_server::WorkServer::miners_working
     pub working: Arc<AtomicUsize>,
     pub pools_address: String,
+    /// Whole percent (0..=100) of each block kept by the pool.
+    pub fee_percent: u8,
     /// The port miners connect to.
     pub work_port: i64,
     /// How many blocks must stand on a block before it counts.
@@ -484,7 +486,7 @@ impl PoolPages {
             ("stratum_port", shown.work_port.to_string()),
             ("hashrate", number(reading.view.speed)),
             ("workers", reading.miners.to_string()),
-            ("fee", "0".to_string()),
+            ("fee", shown.fee_percent.to_string()),
             // An amount twice: as a number of CVN, which is what such
             // sites read, and exactly, in whole units.
             ("min_pay", format_units(shown.paying.minimum_payment_units)),
@@ -584,7 +586,7 @@ impl PoolPages {
         let mut out = object(&[
             ("network", quoted(&shown.keeper.network().name)),
             ("pool_address", quoted(&shown.pools_address)),
-            ("fee_percent", "0".to_string()),
+            ("fee_percent", shown.fee_percent.to_string()),
             ("work_port", shown.work_port.to_string()),
             ("window_blocks", WINDOW_BLOCKS.to_string()),
             ("share_seconds", number(shown.shares.share_seconds)),
@@ -713,6 +715,11 @@ impl PoolPages {
         let depth = shown.depth;
         let cvn = format_units;
         let network = escaped(&shown.keeper.network().name);
+        let fee_line = if shown.fee_percent > 0 {
+            format!("This pool keeps {}% of each block.", shown.fee_percent)
+        } else {
+            "This pool takes no fee.".to_string()
+        };
         let (bare, with_port) = (BARE_NAME_HERE, NAME_WITH_PORT_HERE);
         let mut page = String::with_capacity(16 * 1024);
         let mut put = |text: &str| page.push_str(text);
@@ -733,7 +740,7 @@ impl PoolPages {
 <body>
 <main>
 <header><img src=\"pool/logo.png\" width=\"56\" height=\"56\" alt=\"Covenant Standard emblem\"><h1>CVN pool</h1></header>
-<p>Network: <b>{network}</b>. This pool takes no fee. A block's reward is divided among the most recent shares, counted back over the work of {WINDOW_BLOCKS} blocks.</p>
+<p>Network: <b>{network}</b>. {fee_line} A block's reward is divided among the most recent shares, counted back over the work of {WINDOW_BLOCKS} blocks.</p>
 "
         ));
         put(&format!(

@@ -167,6 +167,7 @@ fn machine_in(folder: &std::path::Path, node: Arc<StandIn>) -> Arc<Machine> {
         ask: node,
         ports: PORTS,
         network: "cvn_testnet".to_string(),
+        work_port: 18083,
         problem: None,
         passed_on: Vec::new(),
         beside: folder.to_path_buf(),
@@ -175,6 +176,7 @@ fn machine_in(folder: &std::path::Path, node: Arc<StandIn>) -> Arc<Machine> {
         asking: AtomicBool::new(false),
         at_pool: Default::default(),
         at_node: Default::default(),
+        running_pool: Default::default(),
         following: Default::default(),
         kept: Default::default(),
     })
@@ -515,9 +517,9 @@ fn the_fast_miner_is_looked_for_where_the_miner_looks_and_a_place_given_must_be_
     assert_eq!(machine.settings()["fast_miner_found"], true);
 }
 
-/// The four calls, as the screen makes them: the name in `calls.js`, the
+/// The five calls, as the screen makes them: the name in `calls.js`, the
 /// command in `main.rs`, and the names handed over.
-const CALLS: [(&str, &str, &[&str]); 4] = [
+const CALLS: [(&str, &str, &[&str]); 5] = [
     ("WindowSettings", "window_settings", &[]),
     (
         "StartMiner",
@@ -527,12 +529,15 @@ const CALLS: [(&str, &str, &[&str]); 4] = [
             "threads",
             "pool",
             "trustedNode",
+            "runPool",
+            "poolFeePercent",
             "miner",
             "fastMinerPath",
         ],
     ),
     ("StopMiner", "stop_miner", &[]),
     ("MinerNow", "miner_now", &["address", "follow", "after"]),
+    ("CheckPoolPort", "check_pool_port", &["host"]),
 ];
 
 fn read_beside(relative: &str) -> String {
@@ -607,6 +612,9 @@ fn the_four_commands_answer_through_the_window() {
     assert_eq!(settings["address"], "");
     assert_eq!(settings["pool"], "");
     assert_eq!(settings["trusted_node"], "");
+    assert_eq!(settings["run_pool"], false);
+    assert_eq!(settings["pool_fee_percent"], 0);
+    assert_eq!(settings["work_port"], 18083);
     assert_eq!(settings["follow"], "");
     assert_eq!(settings["miner"], "");
     assert_eq!(settings["fast_miner_found"], false);
@@ -634,12 +642,19 @@ fn the_four_commands_answer_through_the_window() {
     // A refusal comes back as the command's fault, in the window's words.
     let refused = call(
         "start_miner",
-        json!({ "address": "CVN_nothing", "threads": 0, "pool": "", "trustedNode": "", "miner": "", "fastMinerPath": "" }),
+        json!({ "address": "CVN_nothing", "threads": 0, "pool": "", "trustedNode": "", "runPool": false, "poolFeePercent": 0, "miner": "", "fastMinerPath": "" }),
     )
     .expect_err("refused");
     assert!(
         refused.to_string().contains("is not a CVN address"),
         "{refused}"
+    );
+    // Port check rejects an empty or malformed host before opening a socket.
+    let bad_host =
+        call("check_pool_port", json!({ "host": "bad host/path" })).expect_err("refused");
+    assert!(
+        bad_host.to_string().contains("public IP address"),
+        "{bad_host}"
     );
     let stopped: bool = call("stop_miner", json!({}))
         .expect("stopped")

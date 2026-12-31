@@ -208,12 +208,20 @@ pub struct RewardLimits {
     pub max_outputs: usize,
 }
 
+/// How many units a pool's fee of `fee_percent` (0..=100) takes from a
+/// block's `total` reward, in whole units. Nought when the fee is 0 or
+/// would be smaller than the smallest valid coin.
+pub fn pool_fee_units(total: i64, fee_percent: u8, min_output_units: i64) -> i64 {
+    if fee_percent == 0 || total <= 0 {
+        return 0;
+    }
+    let clamped = i128::from(fee_percent.min(100));
+    let fee = i64::try_from(i128::from(total) * clamped / 100).unwrap_or(total);
+    if fee < min_output_units { 0 } else { fee }
+}
+
 /// Turns a division of `total` units into the outputs of a block's reward
-/// (Go: `poolRewardOutputs`).
-///
-/// `parts` must add up to `total` and come most work first, as [`split`]
-/// gives them. An empty division pays everything to `made_for`, the miner
-/// the work is for. A total too small to be a coin pays nobody.
+/// (Go: `poolRewardOutputs`), with no pool fee.
 pub fn reward_outputs(
     parts: &[Part],
     pools_address: &str,
@@ -222,13 +230,52 @@ pub fn reward_outputs(
     floor_units: i64,
     limits: RewardLimits,
 ) -> RewardDivided {
+    reward_outputs_with_fee(
+        parts,
+        pools_address,
+        made_for,
+        total,
+        floor_units,
+        limits,
+        0,
+    )
+}
+
+/// Turns a division of `total` units into the outputs of a block's reward,
+/// keeping `fee_percent` (0..=100) for `pools_address` in the block itself.
+///
+/// `parts` must add up to `total - pool_fee_units(total, fee_percent,
+/// limits.min_output_units)` and come most work first, as [`split`] gives
+/// them. An empty division pays all of the miners' share to `made_for`,
+/// the miner the work is for. A total too small to be a coin pays nobody.
+///
+/// On the chain, `pools_address` receives at most one output (holding its
+/// fee plus any small miner shares that did not fit in the block), because
+/// consensus forbids paying the same address twice in one reward. In
+/// `division`, the fee is recorded as an `in_block: true` part for
+/// `pools_address` so the pool never owes its own fee to itself, and
+/// `pool_units` stays the exact sum of the miners' `!in_block` parts.
+pub fn reward_outputs_with_fee(
+    parts: &[Part],
+    pools_address: &str,
+    made_for: &str,
+    total: i64,
+    floor_units: i64,
+    limits: RewardLimits,
+    fee_percent: u8,
+) -> RewardDivided {
     if total < limits.min_output_units {
         return RewardDivided::default();
     }
-    let mut division: Vec<Part> = if parts.is_empty() {
+    let fee_units = pool_fee_units(total, fee_percent, limits.min_output_units);
+    let miners_total = total - fee_units;
+
+    let mut division: Vec<Part> = if miners_total == 0 {
+        Vec::new()
+    } else if parts.is_empty() {
         vec![Part {
             address: made_for.to_string(),
-            units: total,
+            units: miners_total,
             work: 0,
             in_block: false,
         }]
@@ -243,12 +290,14 @@ pub fn reward_outputs(
             && part.address != pools_address
     };
     let eligible = division.iter().filter(|part| fits(part)).count();
-    // One output is kept for the pool, unless every part fits: the pool
-    // then needs none.
-    let mut room = if eligible == division.len() && eligible <= limits.max_outputs {
-        limits.max_outputs
-    } else {
+    // One output is kept for the pool whenever there is a pool fee or any
+    // miner part does not fit in the block.
+    let needs_pool_output =
+        fee_units > 0 || eligible < division.len() || eligible > limits.max_outputs;
+    let mut room = if needs_pool_output {
         limits.max_outputs.saturating_sub(1)
+    } else {
+        limits.max_outputs
     };
     let mut in_block = 0i64;
     for part in &mut division {
@@ -258,16 +307,18 @@ pub fn reward_outputs(
             room -= 1;
         }
     }
-    let mut pool_units = total - in_block;
+    let mut pool_units = miners_total - in_block;
+    let mut pool_output_total = fee_units + pool_units;
 
-    // What is left for the pool must itself be a coin. If it is too small
-    // to be one, it cannot be paid to anybody: the parts it was made of are
-    // dropped, and the units go to the largest part in the block. This is a
-    // few thousandths of a coin at the very most.
-    if pool_units > 0 && pool_units < limits.min_output_units && in_block > 0 {
+    // What is left for the pool's single output must itself be a coin. If
+    // it is too small to be one, it cannot be paid to anybody: the parts it
+    // was made of are dropped, and the units go to the largest part in the
+    // block. This is a few thousandths of a coin at the very most.
+    if pool_output_total > 0 && pool_output_total < limits.min_output_units && in_block > 0 {
         division.retain(|part| part.in_block);
-        division[0].units += pool_units;
+        division[0].units += pool_output_total;
         pool_units = 0;
+        pool_output_total = 0;
     }
 
     let mut outputs: Vec<(String, i64)> = division
@@ -275,10 +326,18 @@ pub fn reward_outputs(
         .filter(|part| part.in_block)
         .map(|part| (part.address.clone(), part.units))
         .collect();
+    if fee_units > 0 {
+        division.push(Part {
+            address: pools_address.to_string(),
+            units: fee_units,
+            work: 0,
+            in_block: true,
+        });
+    }
     let mut pool_output = 0;
-    if pool_units > 0 {
+    if pool_output_total > 0 {
         pool_output = i64::try_from(outputs.len()).unwrap_or(0);
-        outputs.push((pools_address.to_string(), pool_units));
+        outputs.push((pools_address.to_string(), pool_output_total));
     }
     RewardDivided {
         outputs,
@@ -325,5 +384,91 @@ impl PoolRecord {
             reward_units,
         });
         (parts, total)
+    }
+}
+
+#[cfg(test)]
+mod fee_tests {
+    use super::*;
+
+    #[test]
+    fn pool_fee_merges_into_one_pool_output_and_keeps_accounting_exact() {
+        let limits = RewardLimits {
+            min_output_units: 10_000,
+            max_outputs: 50,
+        };
+        let total = 5_000_000_000i64; // 50 CVN
+        let floor = 50_000_000i64; // 0.5 CVN
+
+        // 0% fee: identical to reward_outputs.
+        let parts_0 = vec![
+            Part {
+                address: "CVN_miner_a".to_string(),
+                units: 4_990_000_000,
+                work: 998,
+                in_block: false,
+            },
+            Part {
+                address: "CVN_miner_b".to_string(),
+                units: 10_000_000,
+                work: 2,
+                in_block: false,
+            },
+        ];
+        assert_eq!(
+            reward_outputs_with_fee(&parts_0, "CVN_pool", "CVN_miner_a", total, floor, limits, 0),
+            reward_outputs(&parts_0, "CVN_pool", "CVN_miner_a", total, floor, limits)
+        );
+
+        // 2% fee (1 CVN) with one in-block miner (48.9 CVN) and one small miner (0.1 CVN owed):
+        // On-chain pool output must be ONE single output of 1.1 CVN (not two outputs to CVN_pool),
+        // division adds up to 50 CVN, pool_units (owed) is 0.1 CVN, and CVN_pool's fee part is in_block=true.
+        let fee = pool_fee_units(total, 2, limits.min_output_units);
+        assert_eq!(fee, 100_000_000);
+        let parts_2 = vec![
+            Part {
+                address: "CVN_miner_a".to_string(),
+                units: 4_890_000_000,
+                work: 489,
+                in_block: false,
+            },
+            Part {
+                address: "CVN_miner_b".to_string(),
+                units: 10_000_000,
+                work: 1,
+                in_block: false,
+            },
+        ];
+        let divided =
+            reward_outputs_with_fee(&parts_2, "CVN_pool", "CVN_miner_a", total, floor, limits, 2);
+        assert_eq!(
+            divided.outputs,
+            vec![
+                ("CVN_miner_a".to_string(), 4_890_000_000),
+                ("CVN_pool".to_string(), 110_000_000),
+            ]
+        );
+        assert_eq!(divided.pool_output, 1);
+        assert_eq!(divided.pool_units, 10_000_000);
+        assert_eq!(divided.division.iter().map(|p| p.units).sum::<i64>(), total);
+        assert_eq!(
+            divided
+                .division
+                .iter()
+                .filter(|p| !p.in_block)
+                .map(|p| p.units)
+                .sum::<i64>(),
+            divided.pool_units
+        );
+
+        // 100% fee: single output to pool, nothing owed to miners.
+        let all_pool =
+            reward_outputs_with_fee(&[], "CVN_pool", "CVN_miner_a", total, floor, limits, 100);
+        assert_eq!(all_pool.outputs, vec![("CVN_pool".to_string(), total)]);
+        assert_eq!(all_pool.pool_units, 0);
+        assert_eq!(
+            all_pool.division.iter().map(|p| p.units).sum::<i64>(),
+            total
+        );
     }
 }

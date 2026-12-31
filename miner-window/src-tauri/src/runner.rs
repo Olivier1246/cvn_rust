@@ -56,7 +56,7 @@ pub fn find_miner(beside: &Path, started_in: &Path) -> Option<PathBuf> {
 /// What a person asks of the window before it starts the miner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asked {
-    /// The CVN address to mine to.
+    /// The CVN address to mine to, or the pool's address when running a pool.
     pub address: String,
     /// The number of threads, or nought for the miner to choose.
     pub threads: u32,
@@ -64,6 +64,10 @@ pub struct Asked {
     pub pool: String,
     /// The trusted public node to mine through, or nothing.
     pub trusted_node: String,
+    /// Whether to run a pool on this machine (`--pool ADDRESS`).
+    pub run_pool: bool,
+    /// Whole percent (0..=100) kept by the pool when `run_pool` is true.
+    pub pool_fee_percent: u8,
     /// `builtin`, `xmrig`, or nothing for the miner to choose.
     pub miner: String,
     /// The whole path of the fast miner, or nothing for it to be looked
@@ -73,9 +77,11 @@ pub struct Asked {
 
 /// The options the window sets itself, and so does not take from its own
 /// start.
-const SET_HERE: [&str; 6] = [
+const SET_HERE: [&str; 8] = [
     "--miner-address",
     "--threads",
+    "--pool",
+    "--pool-fee",
     "--pool-mine",
     "--node-mine",
     "--miner",
@@ -132,6 +138,23 @@ pub fn command_line(passed_on: &[String], asked: &Asked) -> Result<Vec<String>, 
     }
     let pool = asked.pool.trim();
     let trusted_node = asked.trusted_node.trim();
+    if asked.run_pool {
+        if !pool.is_empty() || !trusted_node.is_empty() {
+            return Err(
+                "Choose one: mine alone, through a trusted node, at a pool, or run a pool."
+                    .to_string(),
+            );
+        }
+        if asked.pool_fee_percent > 100 {
+            return Err("Pool fee must be a whole number from 0 to 100 percent.".to_string());
+        }
+        let mut args = passed_on.to_vec();
+        args.extend(["--pool".to_string(), address.to_string()]);
+        if asked.pool_fee_percent > 0 {
+            args.extend(["--pool-fee".to_string(), asked.pool_fee_percent.to_string()]);
+        }
+        return Ok(args);
+    }
     if !pool.is_empty() && !trusted_node.is_empty() {
         return Err("Choose either a pool or a trusted node, not both.".to_string());
     }
@@ -624,6 +647,33 @@ mod tests {
                 "{odd}: {refused}"
             );
         }
+    }
+
+    #[test]
+    fn running_a_pool_sets_pool_address_and_optional_fee() {
+        let mut asked = Asked {
+            run_pool: true,
+            ..alone(ADDRESS, 0)
+        };
+        assert_eq!(command_line(&[], &asked).unwrap(), ["--pool", ADDRESS]);
+        asked.pool_fee_percent = 2;
+        assert_eq!(
+            command_line(&[], &asked).unwrap(),
+            ["--pool", ADDRESS, "--pool-fee", "2"]
+        );
+        asked.pool_fee_percent = 101;
+        assert!(
+            command_line(&[], &asked)
+                .unwrap_err()
+                .contains("from 0 to 100")
+        );
+        asked.pool_fee_percent = 0;
+        asked.pool = "pool.example".to_string();
+        assert!(
+            command_line(&[], &asked)
+                .unwrap_err()
+                .contains("Choose one")
+        );
     }
 
     #[test]

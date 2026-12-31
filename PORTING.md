@@ -4850,6 +4850,34 @@ in `cvn-node` (`pool_mine`) covering `--work-server`, `--node-mine`,
 `/network` checks, and the node-miner report line. Not yet tried live
 against a public node.
 
+### The miner in a window: step 5, pool operator section and `--pool-fee`
+
+On Nikola's word of 1 January 2027, in `cvn-pool`, `cvn-node` and
+`miner-window`:
+
+- **Optional pool fee (`--pool-fee N`, default `0`)**: whole percent
+  from `0` to `100` kept by the pool from each block it finds. On the
+  chain, the pool's address receives at most one output (combining its
+  fee with any miner parts too small for the block, respecting the
+  consensus rule against paying the same address twice). In the pool's
+  record, the fee is marked `in_block: true` for the pool's address so
+  the pool never owes its own fee to itself and `pool_*.db` stays
+  compatible with existing records and backups.
+- **Transparent to miners without log spam**: `/pool.json` (`fee_percent`),
+  `/pool/stats.json` (`fee`) and `/pool` HTML publish the configured fee,
+  and `--pool-mine` already prints it once on join (`It keeps N% of each
+  block` or `It takes no fee`).
+- **Pool operator section in `miner-window`**: "Where to mine" now has a
+  fourth choice, "Run a pool", with a Pool fee (%) field (default `0`),
+  a TCP reachability test for the network's work port (e.g. 18083 on
+  `cvn_testnet`), and a copyable Linux server `install_pool.sh` command
+  builder (the app never logs in to servers; `--pool-pay` stays
+  separate).
+
+How it was checked: 27 tests of `cvn-miner-window`, unit tests in
+`cvn-pool` covering fee division and single-output merging, and
+`cvn-node` tests for `--pool-fee` parsing and pool pages.
+
 ### The wallet: odd things settled on 6 December 2026
 
 Nikola was asked about numbers 110, 111 and 113 of `PARITY.md`, and said

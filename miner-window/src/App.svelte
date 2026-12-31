@@ -4,19 +4,26 @@
 	// (`calls.js`), which reads it from the miner; nothing is worked out
 	// here but how a figure is written.
 	import { onMount } from 'svelte';
-	import { WindowSettings, StartMiner, StopMiner, MinerNow } from './calls.js';
+	import { WindowSettings, StartMiner, StopMiner, MinerNow, CheckPoolPort } from './calls.js';
 
 	let settings = $state(null);
 	let address = $state('');
 	let threads = $state(0);
-	// 'alone', 'node' (through a trusted public node) or 'pool'; the pool's
-	// or trusted node's address; '' (the miner chooses), 'builtin' or
-	// 'xmrig'; and the fast miner's place, if one is given.
+	// 'alone', 'node' (through a trusted public node), 'pool' (at a pool),
+	// or 'run_pool' (run a pool on this machine).
 	let where = $state('alone');
 	let pool = $state('');
 	let trustedNode = $state('');
+	let poolFeePercent = $state(0);
 	let miner = $state('');
 	let fastMinerPath = $state('');
+	// Pool operator tools: port reachability check and server install command.
+	let checkHost = $state('');
+	let checkBusy = $state(false);
+	let checkResult = $state(null);
+	let serverTag = $state('v5.0.0-rc25');
+	let serverPayHours = $state(5);
+	let copiedCmd = $state(false);
 	// A node elsewhere that is trusted, followed for the network's figures.
 	let follow = $state('');
 	let now = $state(null);
@@ -44,6 +51,14 @@
 	// One sentence for where things stand, and whether it is good news.
 	let standing = $derived.by(() => {
 		if (!now) return { words: 'Asking…', kind: 'quiet' };
+		if (now.running && now.running_pool) {
+			return {
+				words: now.pool_fee_percent > 0
+					? `Running a pool (${now.pool_fee_percent}% fee)`
+					: 'Running a pool (0% fee)',
+				kind: 'good',
+			};
+		}
 		if (now.running && now.pool) return { words: `Mining at the pool ${now.pool}`, kind: 'good' };
 		if (now.running && now.trusted_node) return { words: `Mining through the trusted node ${now.trusted_node}`, kind: 'good' };
 		if (!now.node && now.running) return { words: 'Starting: the miner is not answering yet', kind: 'wait' };
@@ -77,9 +92,19 @@
 	let fixed = $derived(Boolean(now && (now.running || now.node)));
 	let atPool = $derived(where === 'pool');
 	let atNode = $derived(where === 'node');
+	let runPool = $derived(where === 'run_pool');
 	let remote = $derived(atPool || atNode);
 	// Only the fast miner mines at a pool or through a trusted node.
 	let minerAsked = $derived(remote && miner === 'builtin' ? '' : miner);
+	let serverCommand = $derived.by(() => {
+		const netName = settings ? settings.network : 'cvn_testnet';
+		const tag = serverTag.trim() || 'v5.0.0-rc25';
+		const addr = address.trim() || 'CVN_YOUR_POOL_ADDRESS';
+		const hours = Math.min(24, Math.max(1, Number(serverPayHours) || 5));
+		const envPrefix = hours !== 5 ? `CVN_POOL_PAY_HOURS=${hours} ` : '';
+		const base = `${envPrefix}bash install_pool.sh ${netName} ${tag} ${addr}`;
+		return netName === 'devnet' ? `${base} BITCOIN_HEIGHT SEED1,SEED2` : base;
+	});
 	let canStart = $derived(Boolean(settings && !settings.problem && now && !now.running && !now.node && !busy));
 
 	async function ask() {
@@ -106,6 +131,8 @@
 				Number(threads),
 				atPool ? pool : '',
 				atNode ? trustedNode : '',
+				runPool,
+				runPool ? Math.min(100, Math.max(0, Math.round(Number(poolFeePercent) || 0))) : 0,
 				minerAsked,
 				fastMinerPath,
 			);
@@ -138,6 +165,28 @@
 		}
 	}
 
+	async function testPort() {
+		checkResult = null;
+		checkBusy = true;
+		try {
+			const msg = await CheckPoolPort(checkHost);
+			checkResult = { ok: true, text: msg };
+		} catch (why) {
+			checkResult = { ok: false, text: String(why) };
+		}
+		checkBusy = false;
+	}
+
+	async function copyServerCommand() {
+		try {
+			await navigator.clipboard.writeText(serverCommand);
+			copiedCmd = true;
+			setTimeout(() => { copiedCmd = false; }, 1500);
+		} catch {
+			copiedCmd = false;
+		}
+	}
+
 	onMount(() => {
 		let again;
 		let gone = false;
@@ -148,7 +197,8 @@
 			threads = settings.threads;
 			pool = settings.pool;
 			trustedNode = settings.trusted_node;
-			where = settings.pool ? 'pool' : settings.trusted_node ? 'node' : 'alone';
+			poolFeePercent = settings.pool_fee_percent ?? 0;
+			where = settings.run_pool ? 'run_pool' : settings.pool ? 'pool' : settings.trusted_node ? 'node' : 'alone';
 			miner = settings.miner;
 			fastMinerPath = settings.fast_miner_path;
 			follow = settings.follow;
@@ -166,11 +216,13 @@
 	<header>
 		<div>
 			<h1>Covenant Standard <span>(CVN)</span> Miner</h1>
-			<p class="quiet">{atPool
-				? 'Mining at a pool: this machine works for the pool and is paid its part of every block the pool finds.'
-				: atNode
-					? 'Mining through a trusted node: this machine keeps no chain and every block it finds pays your address directly.'
-					: 'Mining alone: this machine runs its own node and keeps every block it finds.'}</p>
+			<p class="quiet">{runPool
+				? 'Running a pool: this machine accepts miners, counts their work, and pays them straight in each block.'
+				: atPool
+					? 'Mining at a pool: this machine works for the pool and is paid its part of every block the pool finds.'
+					: atNode
+						? 'Mining through a trusted node: this machine keeps no chain and every block it finds pays your address directly.'
+						: 'Mining alone: this machine runs its own node and keeps every block it finds.'}</p>
 		</div>
 		{#if settings}<span class="pill">{settings.network}</span>{/if}
 	</header>
@@ -182,19 +234,30 @@
 	{/if}
 
 	<section class="card">
-		<label for="address">The CVN address to mine to</label>
+		<label for="address">{runPool ? "The pool's CVN address" : 'The CVN address to mine to'}</label>
 		<input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="CVN_…"
 			bind:value={address} disabled={fixed} />
-		<p class="quiet">{atPool
-			? 'The pool sends what it owes this machine to this address.'
-			: 'Every block this machine finds pays this address.'} Use one whose private key you have written down: the wallet makes one. This window never asks for a key.</p>
+		<p class="quiet">{runPool
+			? 'Small miner parts that do not fit in a block, plus any pool fee, go to this address. Payouts from it are run separately with --pool-pay.'
+			: atPool
+				? 'The pool sends what it owes this machine to this address.'
+				: 'Every block this machine finds pays this address.'} Use one whose private key you have written down: the wallet makes one. This window never asks for a key.</p>
 
 		<fieldset disabled={fixed}>
 			<legend>Where to mine</legend>
 			<label class="choice"><input type="radio" name="where" value="alone" bind:group={where} /> Alone</label>
 			<label class="choice"><input type="radio" name="where" value="node" bind:group={where} /> Through a trusted node</label>
 			<label class="choice"><input type="radio" name="where" value="pool" bind:group={where} /> At a pool</label>
+			<label class="choice"><input type="radio" name="where" value="run_pool" bind:group={where} /> Run a pool</label>
 		</fieldset>
+		{#if runPool}
+			<div class="row">
+				<label for="pool-fee">Pool fee (%)</label>
+				<input id="pool-fee" type="number" min="0" max="100" step="1" style="width: 96px"
+					bind:value={poolFeePercent} disabled={fixed} />
+				<span class="quiet">Default 0%. Published on /pool.json and shown once when a miner joins.</span>
+			</div>
+		{/if}
 		{#if atNode}
 			<label for="trusted-node" class="spaced">The trusted node's address</label>
 			<input id="trusted-node" type="text" spellcheck="false" autocomplete="off" placeholder="node.example"
@@ -208,43 +271,47 @@
 			<p class="quiet">The name or the number of the pool's machine, as the pool gives it. At a pool this machine runs no node and keeps no copy of the chain.</p>
 		{/if}
 
-		<div class="row">
-			<label for="miner">Miner</label>
-			<select id="miner" bind:value={miner} disabled={fixed}>
-				<option value="">{remote ? 'Fast (the CVN edition of XMRig)' : 'As the miner chooses'}</option>
-				{#if !remote}
-					<option value="builtin">Built-in</option>
-					<option value="xmrig">Fast (the CVN edition of XMRig)</option>
+		{#if !runPool}
+			<div class="row">
+				<label for="miner">Miner</label>
+				<select id="miner" bind:value={miner} disabled={fixed}>
+					<option value="">{remote ? 'Fast (the CVN edition of XMRig)' : 'As the miner chooses'}</option>
+					{#if !remote}
+						<option value="builtin">Built-in</option>
+						<option value="xmrig">Fast (the CVN edition of XMRig)</option>
+					{/if}
+				</select>
+				{#if settings}
+					<span class="quiet">{settings.fast_miner_found
+						? 'The fast miner was found in the folder xmrig-cvn.'
+						: 'No fast miner was found in a folder xmrig-cvn beside the miner.'}</span>
 				{/if}
-			</select>
-			{#if settings}
-				<span class="quiet">{settings.fast_miner_found
-					? 'The fast miner was found in the folder xmrig-cvn.'
-					: 'No fast miner was found in a folder xmrig-cvn beside the miner.'}</span>
+			</div>
+			{#if remote || miner !== 'builtin'}
+				<label for="fast" class="spaced">The fast miner's file, if it is somewhere else</label>
+				<input id="fast" type="text" spellcheck="false" autocomplete="off"
+					placeholder="Empty: looked for in the folder xmrig-cvn"
+					bind:value={fastMinerPath} disabled={fixed} />
 			{/if}
-		</div>
-		{#if remote || miner !== 'builtin'}
-			<label for="fast" class="spaced">The fast miner's file, if it is somewhere else</label>
-			<input id="fast" type="text" spellcheck="false" autocomplete="off"
-				placeholder="Empty: looked for in the folder xmrig-cvn"
-				bind:value={fastMinerPath} disabled={fixed} />
 		{/if}
 
 		<div class="row">
-			<label for="threads">Threads</label>
-			<select id="threads" bind:value={threads} disabled={fixed}>
-				<option value={0}>As the miner chooses</option>
-				{#if settings}
-					{#each Array(settings.cores) as _, index}
-						<option value={index + 1}>{index + 1}</option>
-					{/each}
-				{/if}
-			</select>
+			{#if !runPool}
+				<label for="threads">Threads</label>
+				<select id="threads" bind:value={threads} disabled={fixed}>
+					<option value={0}>As the miner chooses</option>
+					{#if settings}
+						{#each Array(settings.cores) as _, index}
+							<option value={index + 1}>{index + 1}</option>
+						{/each}
+					{/if}
+				</select>
+			{/if}
 			<span class="grow"></span>
 			{#if now && now.running}
-				<button class="stop" onclick={stop} disabled={busy}>{busy ? 'Stopping…' : 'Stop mining'}</button>
+				<button class="stop" onclick={stop} disabled={busy}>{busy ? 'Stopping…' : now.running_pool ? 'Stop pool' : 'Stop mining'}</button>
 			{:else}
-				<button class="start" onclick={start} disabled={!canStart}>{busy ? 'Starting…' : 'Start mining'}</button>
+				<button class="start" onclick={start} disabled={!canStart}>{busy ? 'Starting…' : runPool ? 'Start pool' : 'Start mining'}</button>
 			{/if}
 		</div>
 		{#if refusal}<p class="notice bad" role="alert">{refusal}</p>{/if}
@@ -252,6 +319,37 @@
 			<p class="notice">A miner is running on this machine that this window did not start. Its figures are shown below. Stop it where it was started to start one here.</p>
 		{/if}
 	</section>
+
+	{#if runPool}
+		<section class="card">
+			<h2>Pool operator tools</h2>
+			<label for="check-host" class="spaced">Check that port {settings ? settings.work_port : 18083} can be reached from outside</label>
+			<div class="row" style="margin-top: 0">
+				<input id="check-host" type="text" spellcheck="false" autocomplete="off"
+					placeholder="Your public IP or domain name" bind:value={checkHost} />
+				<button class="plain" onclick={testPort} disabled={checkBusy || !checkHost.trim()}>
+					{checkBusy ? 'Checking…' : `Test port ${settings ? settings.work_port : 18083}`}
+				</button>
+			</div>
+			{#if checkResult}
+				<p class={checkResult.ok ? 'notice' : 'notice bad'}>{checkResult.text}</p>
+			{/if}
+
+			<label for="server-tag" class="spaced">Install command for a Linux server (this app never logs in to servers)</label>
+			<div class="row" style="margin-top: 0">
+				<input id="server-tag" type="text" spellcheck="false" autocomplete="off"
+					placeholder="Release tag (e.g. v5.0.0-rc25)" bind:value={serverTag} />
+				<label for="pay-hours" style="white-space: nowrap">Pay every (h)</label>
+				<input id="pay-hours" type="number" min="1" max="24" step="1" style="width: 78px"
+					bind:value={serverPayHours} />
+				<button class="plain" onclick={copyServerCommand}>{copiedCmd ? 'Copied' : 'Copy'}</button>
+			</div>
+			<pre style="height: auto; min-height: 44px; margin-top: 10px">{serverCommand}</pre>
+			{#if poolFeePercent > 0}
+				<p class="quiet">Add <code>--pool-fee {poolFeePercent}</code> to the server's pool service if you want it to keep {poolFeePercent}% of each block.</p>
+			{/if}
+		</section>
+	{/if}
 
 	<section class="card">
 		<label for="follow">A node to follow, if you trust one</label>

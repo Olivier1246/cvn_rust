@@ -120,6 +120,7 @@ fn a_pool_with_the_programs_own_engine_agrees_with_its_miner_about_every_nonce()
                 retarget_shares: 1_000,
                 ..ShareSettings::default()
             },
+            fee_percent: 0,
             listen_host: "127.0.0.1".to_string(),
         },
         WorkSettings::default(),

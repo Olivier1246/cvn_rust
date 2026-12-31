@@ -300,6 +300,7 @@ pub fn start_pool(program: &Arc<Program>, running: &Arc<Running>) -> Result<Arc<
             record: Arc::clone(&record),
             address: pools_address.clone(),
             settings: ShareSettings::default(),
+            fee_percent: plan.pool_fee_percent,
             listen_host: places.listen_host.clone(),
         },
         WorkSettings::default(),
@@ -312,8 +313,13 @@ pub fn start_pool(program: &Arc<Program>, running: &Arc<Running>) -> Result<Arc<
         )));
     };
     let _ = running.work_server.set(listening);
+    let fee_said = if plan.pool_fee_percent > 0 {
+        format!(" It keeps {}% of each block.", plan.pool_fee_percent)
+    } else {
+        String::new()
+    };
     voice.announce(&format!(
-        "{PICK}{AS_PICTURE} [POOL] This node is a pool. Its blocks pay {pools_address}. Miners connect to port {} and log in with their own CVN address.",
+        "{PICK}{AS_PICTURE} [POOL] This node is a pool. Its blocks pay {pools_address}.{fee_said} Miners connect to port {} and log in with their own CVN address.",
         places.stratum_port
     ));
 
@@ -326,6 +332,7 @@ pub fn start_pool(program: &Arc<Program>, running: &Arc<Running>) -> Result<Arc<
         switches: Arc::clone(&running.switches),
         working: server.miners_working(),
         pools_address: pools_address.clone(),
+        fee_percent: plan.pool_fee_percent,
         work_port: places.stratum_port,
         depth,
         paying: paying.clone(),

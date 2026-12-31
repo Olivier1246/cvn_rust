@@ -908,6 +908,40 @@ pub fn pool_pay_requested(args: &[String]) -> bool {
     has_argument(args, "--pool-pay")
 }
 
+/// Reads `--pool-fee N` (or `--pool-fee=N`) from the command line: a whole
+/// percent from 0 to 100 that the pool keeps from each block it finds.
+/// `None` when the option was not given (default 0%).
+pub fn pool_fee_requested(args: &[String]) -> Result<Option<u8>, String> {
+    let mut found: Option<String> = None;
+    for (place, arg) in args.iter().enumerate() {
+        if arg == "--pool-fee" {
+            if place + 1 >= args.len() || args[place + 1].starts_with("--") {
+                return Err(
+                    "--pool-fee needs a whole number from 0 to 100 (percent of each block)"
+                        .to_string(),
+                );
+            }
+            found = Some(args[place + 1].trim().to_string());
+        } else if let Some(rest) = arg.strip_prefix("--pool-fee=") {
+            found = Some(rest.trim().to_string());
+        }
+    }
+    let Some(raw) = found else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .parse::<u8>()
+        .ok()
+        .filter(|fee| *fee <= 100)
+        .ok_or_else(|| {
+            format!(
+                "--pool-fee was given {}, which is not a whole number from 0 to 100",
+                quoted(&raw)
+            )
+        })?;
+    Ok(Some(parsed))
+}
+
 /// Whether the node was asked to open its work server without running the
 /// built-in miner: external miners (or an external pool) connect and log
 /// in with their own CVN address, and the node keeps no mining dataset of

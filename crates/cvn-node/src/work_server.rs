@@ -50,7 +50,9 @@ use cvn_core::wire::{Block, Output, Transaction};
 use cvn_net::listen::{listen_fault, listen_on};
 use cvn_net::room::address_key;
 use cvn_net::wire::ReadUntil;
-use cvn_pool::work::{MinerPace, RewardLimits, ShareSettings, reward_outputs};
+use cvn_pool::work::{
+    MinerPace, RewardLimits, ShareSettings, pool_fee_units, reward_outputs_with_fee,
+};
 use cvn_pool::{Found, Part, PoolRecord, window_work};
 
 use crate::built_in_miner::MinerSwitches;
@@ -464,6 +466,8 @@ pub struct PoolSide {
     pub record: Arc<PoolRecord>,
     pub address: String,
     pub settings: ShareSettings,
+    /// Whole percent (0..=100) of each block kept by the pool.
+    pub fee_percent: u8,
     /// Where the node listens for other nodes. A pool is for miners
     /// elsewhere: it listens for them wherever the node does.
     pub listen_host: String,
@@ -1456,15 +1460,22 @@ impl WorkServer {
         };
         let divided = RefCell::new(None);
         let divide = |total_units: i64, difficulty: i64| {
-            let (shared, counted_over) = pool.record.division(window_work(difficulty), total_units);
+            let fee_units = pool_fee_units(total_units, pool.fee_percent, limits.min_output_units);
+            let miners_total = total_units - fee_units;
+            let (shared, counted_over) = if miners_total > 0 {
+                pool.record.division(window_work(difficulty), miners_total)
+            } else {
+                (Vec::new(), 0)
+            };
             let no_shares = shared.is_empty();
-            let reward = reward_outputs(
+            let reward = reward_outputs_with_fee(
                 &shared,
                 &pool.address,
                 address,
                 total_units,
                 pool.settings.in_block_floor_units,
                 limits,
+                pool.fee_percent,
             );
             let outputs = if reward.outputs.is_empty() {
                 GoList::null()

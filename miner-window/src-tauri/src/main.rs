@@ -8,11 +8,12 @@
 //! (`runner.rs`) and reads as any program on this machine may
 //! (`figures.rs`).
 //!
-//! These are the first four steps of the mining app (planned 29 December
+//! These are the five steps of the mining app (planned 29 December
 //! 2026), on Windows: mining alone, mining at a pool with the choice
 //! between the built-in miner and the fast one, following a trusted public
-//! node for the network's figures, and mining alone through a trusted
-//! public node to one's own address. A pool of one's own comes after.
+//! node for the network's figures, mining alone through a trusted public
+//! node to one's own address, and running a pool with a fee setting, a
+//! port reachability check, and a server install command generator.
 
 // A program with a window opens no terminal beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -33,7 +34,7 @@ use serde_json::{Value, json};
 use tauri::{Manager, State};
 
 use figures::{Ask, OverHttp, Ports, figures, follow_url, followed};
-use runner::{Asked, Runner, command_line, find_miner, program_name};
+use runner::{Asked, Runner, command_line, find_miner, looks_like_a_machine, program_name};
 
 /// The window's own settings, in the folder it was started in: the
 /// address last mined to and the threads last asked for.
@@ -106,6 +107,8 @@ pub struct Machine {
     pub ports: Ports,
     /// The network's name, for the screen.
     pub network: String,
+    /// The Stratum work port for this network (e.g. 18083 on cvn_testnet).
+    pub work_port: u16,
     /// Why the window cannot mine as it was started, if it cannot.
     pub problem: Option<String>,
     /// What this program was started with, passed on to the miner.
@@ -124,6 +127,8 @@ pub struct Machine {
     /// The trusted node this window's miner was last started through, or
     /// nothing if it was not started through one.
     pub at_node: Mutex<String>,
+    /// When this window started a pool on this machine, its fee percent.
+    pub running_pool: Mutex<Option<u8>>,
     /// The node elsewhere that is followed, and its last word.
     pub following: Mutex<Following>,
     /// Holds writes to the window's settings file in order, so a start
@@ -142,11 +147,18 @@ pub fn saved(folder: &Path) -> Asked {
         let threads = own["threads"]
             .as_u64()
             .and_then(|threads| u32::try_from(threads).ok());
+        let fee = own["pool_fee_percent"]
+            .as_u64()
+            .and_then(|v| u8::try_from(v).ok())
+            .filter(|v| *v <= 100)
+            .unwrap_or(0);
         return Asked {
             address: text("address"),
             threads: threads.unwrap_or(0),
             pool: text("pool"),
             trusted_node: text("trusted_node"),
+            run_pool: own["run_pool"].as_bool().unwrap_or(false),
+            pool_fee_percent: fee,
             miner: text("miner"),
             fast_miner_path: text("fast_miner_path"),
         };
@@ -175,12 +187,15 @@ impl Machine {
             "threads": saved.threads,
             "pool": saved.pool,
             "trusted_node": saved.trusted_node,
+            "run_pool": saved.run_pool,
+            "pool_fee_percent": saved.pool_fee_percent,
             "miner": saved.miner,
             "fast_miner_path": saved.fast_miner_path,
             "fast_miner_found": fast_miner_found,
             "follow": saved_follow(&self.started_in),
             "cores": self.cores,
             "network": self.network,
+            "work_port": self.work_port,
             "problem": self.problem,
             "miner_found": miner.is_some(),
             "miner_name": program_name(),
@@ -195,7 +210,11 @@ impl Machine {
         }
         let args = command_line(&self.passed_on, asked)?;
         let place = asked.fast_miner_path.trim();
-        if !place.is_empty() && asked.miner.trim() != "builtin" && !Path::new(place).is_file() {
+        if !asked.run_pool
+            && !place.is_empty()
+            && asked.miner.trim() != "builtin"
+            && !Path::new(place).is_file()
+        {
             return Err(format!(
                 "There is no file at {place}. Give the whole path of the fast miner's own file, or leave the field empty to have it looked for in the folder xmrig-cvn."
             ));
@@ -227,6 +246,11 @@ impl Machine {
             asked.pool.trim().to_string();
         *self.at_node.lock().unwrap_or_else(PoisonError::into_inner) =
             asked.trusted_node.trim().to_string();
+        *self
+            .running_pool
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            asked.run_pool.then_some(asked.pool_fee_percent);
         // What was typed is kept only once it has started a miner.
         {
             let _kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -237,6 +261,8 @@ impl Machine {
                     "threads": asked.threads,
                     "pool": asked.pool.trim(),
                     "trusted_node": asked.trusted_node.trim(),
+                    "run_pool": asked.run_pool,
+                    "pool_fee_percent": asked.pool_fee_percent,
                     "miner": asked.miner.trim(),
                     "fast_miner_path": asked.fast_miner_path.trim(),
                 }),
@@ -399,9 +425,19 @@ impl Machine {
         } else {
             String::new()
         };
+        let running_pool = if running {
+            *self
+                .running_pool
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        } else {
+            None
+        };
         now["running"] = json!(running);
         now["pool"] = json!(pool);
         now["trusted_node"] = json!(trusted_node);
+        now["running_pool"] = json!(running_pool.is_some());
+        now["pool_fee_percent"] = json!(running_pool.unwrap_or(0));
         now["followed"] = self.followed_now(follow);
         now["next"] = json!(next);
         now["lines"] = json!(lines);
@@ -426,12 +462,15 @@ async fn window_settings(machine: State<'_, Arc<Machine>>) -> Result<String, Str
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn start_miner(
     machine: State<'_, Arc<Machine>>,
     address: String,
     threads: u32,
     pool: String,
     trusted_node: String,
+    run_pool: bool,
+    pool_fee_percent: u8,
     miner: String,
     fast_miner_path: String,
 ) -> Result<(), String> {
@@ -440,10 +479,58 @@ async fn start_miner(
         threads,
         pool,
         trusted_node,
+        run_pool,
+        pool_fee_percent,
         miner,
         fast_miner_path,
     };
     answered(&machine, move |machine| machine.start(&asked)).await?
+}
+
+/// Checks whether a TCP connection can reach `host` on this network's
+/// pool work port (e.g. 18083 on cvn_testnet) within five seconds.
+pub fn test_pool_port(host: &str, port: u16) -> Result<String, String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let host = host.trim();
+    if host.is_empty() || !looks_like_a_machine(host) {
+        return Err(
+            "Give the public IP address or domain name of this machine (without a port)."
+                .to_string(),
+        );
+    }
+    if host.contains(':') && !host.starts_with('[') {
+        return Err(
+            "Give the host name or IP address alone; the network's work port is added automatically."
+                .to_string(),
+        );
+    }
+    let target = format!("{host}:{port}");
+    let addrs: Vec<_> = target
+        .to_socket_addrs()
+        .map_err(|why| format!("Could not resolve {host}: {why}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("Could not resolve {host}."));
+    }
+    let timeout = Duration::from_secs(5);
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, timeout).is_ok() {
+            return Ok(format!(
+                "Port {port} is reachable at {host} ({addr}). Outside miners can connect."
+            ));
+        }
+    }
+    Err(format!(
+        "Could not reach {target} within 5 seconds. Make sure the pool is running and port {port} (TCP) is forwarded on your router and allowed in your firewall."
+    ))
+}
+
+#[tauri::command]
+async fn check_pool_port(machine: State<'_, Arc<Machine>>, host: String) -> Result<String, String> {
+    let port = machine.work_port;
+    tauri::async_runtime::spawn_blocking(move || test_pool_port(&host, port))
+        .await
+        .map_err(|fault| fault.to_string())?
 }
 
 #[tauri::command]
@@ -496,6 +583,7 @@ fn wired<R: tauri::Runtime>(
             start_miner,
             stop_miner,
             miner_now,
+            check_pool_port,
         ])
 }
 
@@ -534,6 +622,7 @@ fn main() {
             pages: chosen.net.sync_port,
         },
         network: chosen.network.name.clone(),
+        work_port: u16::try_from(chosen.places.stratum_port).unwrap_or(18083),
         problem,
         passed_on,
         beside,
@@ -542,6 +631,7 @@ fn main() {
         asking: AtomicBool::new(false),
         at_pool: Mutex::default(),
         at_node: Mutex::default(),
+        running_pool: Mutex::default(),
         following: Mutex::default(),
         kept: Mutex::default(),
     });

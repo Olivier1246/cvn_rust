@@ -34,9 +34,10 @@ use super::backups::{BackupSchedule, run_backup_command};
 use super::chosen::{
     self, Getenv, Miner, SettingsFile, chosen_miner, fast_miner_unpacked, has_argument,
     mining_switched_off, names_with_other_capitals, network_named_twice, node_mine_requested,
-    pool_address_requested, pool_mine_place, pool_mine_requested, pool_mine_target,
-    pool_pay_requested, read_settings, requested_network_name, resolve_miner_address, seeds_given,
-    seeds_not_used_line, settings_problem, unreadable_seeds_lines, work_server_requested,
+    pool_address_requested, pool_fee_requested, pool_mine_place, pool_mine_requested,
+    pool_mine_target, pool_pay_requested, read_settings, requested_network_name,
+    resolve_miner_address, seeds_given, seeds_not_used_line, settings_problem,
+    unreadable_seeds_lines, work_server_requested,
 };
 use super::ending;
 use super::fast_miner::{self, ReportedSpeed, fast_miner_arguments, locate_fast_miner};
@@ -208,6 +209,8 @@ pub struct Plan {
     pub seed_only: bool,
     /// The node runs a pool: it hands out work and does not mine itself.
     pub is_pool: bool,
+    /// Whole percent (0..=100) of each block kept by the pool (default 0).
+    pub pool_fee_percent: u8,
     /// The node opens its work server without running the built-in miner.
     pub work_server: bool,
     pub private: bool,
@@ -401,6 +404,14 @@ pub fn decide(program: &Program) -> Decided {
         Err(why) => return refuse(why),
     };
     let is_pool = pool.is_some();
+    let pool_fee = match pool_fee_requested(args) {
+        Ok(fee) => fee,
+        Err(why) => return refuse(why),
+    };
+    if pool_fee.is_some() && !is_pool {
+        return refuse("--pool-fee is only used with --pool CVN_ADDRESS".to_string());
+    }
+    let pool_fee_percent = pool_fee.unwrap_or(0);
     let work_server = work_server_requested(args);
     if is_pool && seed_only {
         return refuse("--pool and --no-mining were both given. A pool builds blocks; a node that does not mine cannot be one".to_string());
@@ -580,6 +591,7 @@ pub fn decide(program: &Program) -> Decided {
         anchor_awaited: anchor_trouble.is_some(),
         seed_only,
         is_pool,
+        pool_fee_percent,
         work_server,
         private,
         miner_address,

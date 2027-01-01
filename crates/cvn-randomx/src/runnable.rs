@@ -23,7 +23,6 @@
 
 #![allow(unsafe_code)]
 
-#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 use crate::Runnable;
 
 /// Memory the system gave for a mining thread's programs, written out as
@@ -406,6 +405,15 @@ pub fn runnable_memory(_bytes: usize) -> Option<Box<dyn Runnable>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // On a machine this library makes no code for, no memory is given, and
+    // the programs are run the plain way.
+    #[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
+    #[test]
+    fn no_memory_is_given_where_no_code_is_made() {
+        assert!(runnable_memory(4096).is_none());
+        assert!(runnable_memory(0).is_none());
+    }
 
     // Memory for programs to be run in holds what it is given and the
     // processor runs it: a function of six bytes that gives a number, and
